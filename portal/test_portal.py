@@ -1,10 +1,14 @@
+import os, sys
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import unittest, tempfile, sqlite3, re
-from portal import create_app
+from portal.portal import create_app
 
 class Flow(unittest.TestCase):
     def test_cycle(self):
         with tempfile.TemporaryDirectory() as folder:
             path=folder+'/test.db'
+            path=os.environ.get("PORTAL_TEST_URL") or path
             app=create_app(dict(TESTING=True, SECRET_KEY='x'*48,DATABASE=path,SESSION_COOKIE_SECURE=False))
             pwd='ficticio-teste-123'
             init=app.test_cli_runner().invoke(args=['init-portal','admin@example.org','--password',pwd])
@@ -64,7 +68,8 @@ class Flow(unittest.TestCase):
             post(a,'situacao',id=4)
             self.assertEqual(member.get('/').status_code,302)
             self.assertIn('Dora',login(member,'Carlos@example.org'))
-            with sqlite3.connect(path) as db:
+            from portal.pgstore import Store
+            with (Store(path) if path.startswith("postgres") else sqlite3.connect(path)) as db:
                 self.assertEqual(db.execute('SELECT count(*) FROM outbox').fetchone()[0],2)
                 self.assertFalse(db.execute('SELECT 1 FROM invite').fetchone())
                 self.assertFalse(db.execute('SELECT 1 FROM account WHERE password=?',(pwd,)).fetchone())
