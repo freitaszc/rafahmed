@@ -26,3 +26,15 @@ A inicialização pede senha e cria o primeiro administrador em instance/portal.
 A tabela outbox registra apenas o número do pedido e o estado do envio. Não há remetente SMTP ou entrega automática. A pesquisa de cadastros exibe até 200 resultados por filtro. O modelo utiliza um vínculo por conta. Convites, contas e agendas são exclusivos desta versão. A conta inicial não migra credenciais existentes.
 
 Antes de uso operacional, integrar ao provedor de identidade com recuperação e segundo fator, limitar tentativas, definir tratamento de dados e prazos de retenção, validar acesso por função e instituição, migrar para banco gerenciado com backup testado, revisar disponibilidade e desligamentos, implementar entrega de notificações com tentativas e controle de duplicação, e testar em homologação HTTPS. Contratos, planilhas e relatórios de NR-1 do protótipo ainda não foram migrados para este servidor.
+
+## Integração com o aplicativo
+
+A opção RAFAH_PORTAL_STAGE fica desativada por padrão. Não habilitar no serviço de produção. Na homologação restrita, usar a raiz do repositório com o ambiente Flask do aplicativo existente. Definir PORTAL_DATABASE_URL para uma base PostgreSQL vazia exclusiva, com credenciais diferentes das do sistema clínico, e PORTAL_SECRET para um segredo exclusivo. A inicialização usa somente o esquema rafah_portal. Não apontar para o banco de produção.
+
+No servidor de homologação, definir RAFAH_PORTAL_STAGE=1 e executar uma vez:
+
+    python -m flask --app portal.portal:create_app init-portal paulo@example.org
+
+Iniciar o processo normal do app. O link em /login aparece quando a integração está habilitada. O endereço inicial é /portal/ e os convites são aceitos em /portal/ativar. A aplicação mantém as credenciais e cookies do portal separados da sessão clínica. Não há migração nem autenticação compartilhada.
+
+Para desligar o portal, remover RAFAH_PORTAL_STAGE do ambiente e reiniciar. Não apagar o banco. O teste SQLite exige SQLite 3.35 ou posterior. Para repetir o teste PostgreSQL em uma base de teste nova e descartável, definir PORTAL_TEST_URL e executar python -m unittest -v dentro de portal. Nunca usar credenciais reais em testes.
