@@ -1,0 +1,237 @@
+"""Servidor de homologação isolado. Não utiliza o banco clínico."""
+import os
+import secrets
+import sqlite3
+from datetime import datetime, timedelta, timezone
+from hashlib import sha256
+from zoneinfo import ZoneInfo
+import click
+from flask import Flask, request, g, session, abort, redirect, render_template, flash, url_for
+from werkzeug.security import generate_password_hash, check_password_hash
+
+PERSONAL = ('Clínica geral','Psicologia','Psiquiatria','Orientação')
+GROUP = ('Campanha','Treinamento','Palestra','Relatório institucional','Apoio à NR-1')
+ROLES = {'admin':'Administração', 'manager':'Gestão institucional', 'staff':'Profissional', 'member':'Participante'}
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS org(id INTEGER PRIMARY KEY,name TEXT NOT NULL UNIQUE COLLATE NOCASE,kind TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS account(id INTEGER PRIMARY KEY,name TEXT NOT NULL,email TEXT UNIQUE NOT NULL,
+ password TEXT NOT NULL,role TEXT NOT NULL,org INTEGER REFERENCES org,active INTEGER DEFAULT 1,version INTEGER DEFAULT 1,
+ CHECK((role IN ('member','manager') AND org IS NOT NULL) OR (role IN ('admin','staff') AND org IS NULL)));
+CREATE TABLE IF NOT EXISTS invite(hash TEXT PRIMARY KEY,email TEXT,org INTEGER REFERENCES org,role TEXT,
+ creator INTEGER REFERENCES account,version INTEGER,expires INTEGER);
+CREATE TABLE IF NOT EXISTS ticket(id INTEGER PRIMARY KEY,owner INTEGER REFERENCES account,org INTEGER REFERENCES org,
+ kind TEXT,service TEXT,state TEXT DEFAULT 'Recebido',staff INTEGER REFERENCES account,slot TEXT,created TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE UNIQUE INDEX IF NOT EXISTS staff_time ON ticket(staff,slot) WHERE state='Agendado';
+CREATE UNIQUE INDEX IF NOT EXISTS person_time ON ticket(owner,slot) WHERE state='Agendado' AND kind='individual';
+CREATE TABLE IF NOT EXISTS history(id INTEGER PRIMARY KEY,actor INTEGER,event TEXT,org INTEGER,target INTEGER,created TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS outbox(ticket INTEGER PRIMARY KEY REFERENCES ticket,sent TEXT);
+"""
+
+def db():
+    return g.conn
+
+def one(sql,*args):
+    return db().execute(sql,args).fetchone()
+
+def now():
+    return int(datetime.now(timezone.utc).timestamp())
+
+def digest(s):
+    return sha256(s.encode()).hexdigest()
+
+def required(k,n=100):
+    v=request.form.get(k,'').strip()
+    if not v or len(v)>n:
+        abort(400)
+    return v
+
+def audit(event,org,target):
+    db().execute('INSERT INTO history(actor,event,org,target) VALUES(?,?,?,?)',
+                 (g.user['id'],event,org,target))
+
+def create_app(config=None):
+    app=Flask(__name__)
+    app.config.update(SECRET_KEY=os.environ.get('PORTAL_SECRET'),DATABASE=os.path.join(app.instance_path,'portal.sqlite'),
+                      SESSION_COOKIE_NAME='rafah_portal',SESSION_COOKIE_SECURE=True,SESSION_COOKIE_HTTPONLY=True,
+                      SESSION_COOKIE_SAMESITE='Lax',PERMANENT_SESSION_LIFETIME=timedelta(minutes=30),MAX_CONTENT_LENGTH=32768)
+    app.config.update(config or {})
+    if not app.secret_key or len(app.secret_key)<32:
+        raise RuntimeError('Configure PORTAL_SECRET independente com pelo menos 32 caracteres.')
+    os.makedirs(os.path.dirname(os.path.abspath(app.config['DATABASE'])),exist_ok=True)
+    def connect():
+        c=sqlite3.connect(app.config['DATABASE'])
+        c.row_factory=sqlite3.Row
+        c.execute('PRAGMA foreign_keys=ON')
+        return c
+
+    @app.cli.command('init-portal')
+    @click.argument('email')
+    @click.password_option()
+    def init(email,password):
+        if len(password)<12:
+            raise click.ClickException('Use 12 caracteres ou mais.')
+        with connect() as c:
+            c.executescript(SCHEMA)
+            c.execute('BEGIN IMMEDIATE')
+            if c.execute("SELECT 1 FROM account WHERE role='admin'").fetchone():
+                raise click.ClickException('Administrador já cadastrado.')
+            c.execute("INSERT INTO account(name,email,password,role) VALUES('Paulo',?,?,'admin')",
+                      (email.lower(),generate_password_hash(password)))
+
+    @app.before_request
+    def prepare():
+        g.conn=connect()
+        if request.method=='POST':
+            if not session.get('csrf') or not secrets.compare_digest(session['csrf'].encode(),request.form.get('csrf','').encode()):
+                abort(403)
+            db().execute('BEGIN IMMEDIATE')
+        session.setdefault('csrf',secrets.token_hex(24))
+        g.user=one('SELECT id,name,role,org,version FROM account WHERE id=? AND active=1 AND version=?',
+                   session.get('uid'),session.get('version'))
+        if request.endpoint not in ('login','activate','static') and not g.user:
+            return redirect(url_for('login'))
+
+    @app.after_request
+    def protect(response):
+        response.headers.update({'Cache-Control':'no-store','Referrer-Policy':'no-referrer',
+          'Content-Security-Policy':"default-src 'self'; style-src 'self' 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"})
+        return response
+
+    @app.teardown_request
+    def close(exc):
+        if 'conn' in g:
+            g.conn.close()
+
+    @app.route('/entrar',methods=['GET','POST'])
+    def login():
+        if request.method=='POST':
+            u=one('SELECT * FROM account WHERE email=? AND active=1',required('email',160).lower())
+            if u and check_password_hash(u['password'],required('password',256)):
+                session.clear()
+                session.permanent=True
+                session.update(uid=u['id'],version=u['version'])
+                return redirect('/')
+            flash('Confira o e-mail e a senha ou verifique se o acesso está ativo.')
+        return render_template('portal.html',mode='login')
+
+    @app.post('/sair')
+    def logout():
+        session.clear()
+        return redirect('/entrar')
+
+    @app.route('/ativar',methods=['GET','POST'])
+    def activate():
+        if request.method=='POST':
+            t=one("""SELECT i.* FROM invite i JOIN account a ON a.id=i.creator
+                WHERE i.hash=? AND i.expires>? AND a.active=1 AND i.version=a.version""",digest(required('code')),now())
+            password=required('password',256)
+            if not t or len(password)<12 or t['email']!=required('email',160).lower() or one('SELECT id FROM account WHERE email=?',t['email']):
+                abort(400)
+            uid=db().execute('INSERT INTO account(name,email,password,org,role) VALUES(?,?,?,?,?)',
+                (required('name'),t['email'],generate_password_hash(password),t['org'],t['role'])).lastrowid
+            db().execute('DELETE FROM invite WHERE email=?',(t['email'],))
+            db().execute("INSERT INTO history(actor,event,org,target) VALUES(?,'Ativação',?,?)",(uid,t['org'],uid))
+            db().commit()
+            session.clear()
+            flash('Acesso ativado. Entre com seu e-mail.')
+            return redirect('/entrar')
+        return render_template('portal.html',mode='activate')
+
+    @app.get('/')
+    def home():
+        u=g.user
+        role=u['role']
+        orgs=people=staff=events=[]
+        q=request.args.get('q','').strip()[:100]
+        if role in ('admin','manager'):
+            orgs=db().execute('SELECT * FROM org WHERE ? OR id=? ORDER BY name',(role=='admin',u['org'])).fetchall()
+            scope=request.args.get('org',type=int) if role=='admin' else u['org']
+            people=db().execute("""SELECT a.id,a.name,a.email,a.role,a.active,o.name institution FROM account a LEFT JOIN org o ON o.id=a.org
+                WHERE (? OR (a.org=? AND a.role='member')) AND (? IS NULL OR a.org=?)
+                AND instr(lower(a.name||' '||a.email||' '||coalesce(o.name,'')),lower(?))>0 ORDER BY a.name LIMIT 200""",
+                (role=='admin',u['org'],scope,scope,q)).fetchall()
+            events=db().execute("""SELECT h.event,h.created,a.name actor,b.name target FROM history h
+                JOIN account a ON h.actor=a.id JOIN account b ON h.target=b.id
+                WHERE (? OR (h.org=? AND b.role='member')) AND (? IS NULL OR h.org=?) ORDER BY h.id DESC LIMIT 30""",
+                (role=='admin',u['org'],scope,scope)).fetchall()
+        if role=='admin':
+            staff=db().execute("SELECT id,name FROM account WHERE role='staff' AND active=1").fetchall()
+        where,args={'admin':('1',()),'manager':("t.org=? AND t.kind='institution'",(u['org'],)),
+                    'staff':('t.staff=?',(u['id'],)),'member':('t.owner=?',(u['id'],))}[role]
+        tickets=db().execute("""SELECT t.*,a.name requester,o.name institution,s.name professional FROM ticket t
+                  JOIN account a ON t.owner=a.id JOIN org o ON o.id=t.org LEFT JOIN account s ON t.staff=s.id WHERE """
+                  +where+' ORDER BY t.id DESC',args).fetchall()
+        return render_template('portal.html',mode='home',roles=ROLES,orgs=orgs,people=people,staff=staff,tickets=tickets,
+                               events=events,services=GROUP if role=='manager' else PERSONAL,q=q)
+
+    @app.post('/<action>')
+    def change(action):
+        u=g.user
+        role=u['role']
+        if action=='instituicao' and role=='admin':
+            kind=required('kind')
+            if kind not in ('Empresa','Igreja'):
+                abort(400)
+            if not db().execute('INSERT OR IGNORE INTO org(name,kind) VALUES(?,?)',(required('name'),kind)).rowcount:
+                abort(409)
+        elif action=='convidar' and role in ('manager','admin'):
+            target='member' if role=='manager' else required('role')
+            if target not in ('manager','member','staff'):
+                abort(403)
+            org=u['org'] if role=='manager' else request.form.get('org',type=int)
+            if target=='staff':
+                org=None
+            elif not one('SELECT id FROM org WHERE id=?',org):
+                abort(400)
+            email=required('email',160).lower()
+            if '@' not in email or one('SELECT id FROM account WHERE email=?',email):
+                abort(400)
+            code=secrets.token_urlsafe(24)
+            db().execute('DELETE FROM invite WHERE email=? AND org IS ? AND role=?',(email,org,target))
+            db().execute('INSERT INTO invite VALUES(?,?,?,?,?,?,?)',(digest(code),email,org,target,u['id'],u['version'],now()+86400))
+            db().commit()
+            return render_template('portal.html',mode='code',code=code)
+        elif action=='situacao' and role in ('admin','manager'):
+            a=one('SELECT * FROM account WHERE id=?',required('id'))
+            if not a or a['role']=='admin' or (role=='manager' and (u['org']!=a['org'] or a['role']!='member')):
+                abort(403)
+            db().execute('UPDATE account SET active=1-active,version=version+1 WHERE id=?',(a['id'],))
+            audit('Desligamento' if a['active'] else 'Reativação',a['org'],a['id'])
+        elif action=='pedido' and role in ('member','manager'):
+            service=required('service')
+            if service not in (GROUP if role=='manager' else PERSONAL):
+                abort(400)
+            tid=db().execute('INSERT INTO ticket(owner,org,kind,service) VALUES(?,?,?,?)',
+                (u['id'],u['org'],'institution' if role=='manager' else 'individual',service)).lastrowid
+            db().execute('INSERT INTO outbox(ticket) VALUES(?)',(tid,))
+        elif action=='agendar' and role=='admin':
+            staff=required('staff')
+            if not one("SELECT id FROM account WHERE id=? AND active=1 AND role='staff'",staff):
+                abort(400)
+            zone=ZoneInfo('America/Sao_Paulo')
+            try:
+                slot=datetime.strptime(required('slot'),'%Y-%m-%dT%H:%M').replace(tzinfo=zone)
+            except ValueError:
+                abort(400)
+            if slot<=datetime.now(zone):
+                abort(400)
+            try:
+                changed=db().execute("""UPDATE ticket SET staff=?,slot=?,state='Agendado'
+                WHERE id=? AND state='Recebido' AND owner IN (SELECT id FROM account WHERE active=1)""",
+                (staff,slot.strftime('%Y-%m-%d %H:%M'),required('id'))).rowcount
+            except sqlite3.IntegrityError:
+                changed=0
+            if not changed:
+                abort(409)
+        else:
+            abort(403)
+        db().commit()
+        flash('Alteração registrada.')
+        return redirect('/')
+
+    @app.errorhandler(400)
+    @app.errorhandler(403)
+    @app.errorhandler(409)
+    def invalid(error):
+        return render_template('portal.html',mode='error',status=error.code),error.code
+    return app
