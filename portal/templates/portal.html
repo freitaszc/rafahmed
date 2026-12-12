@@ -24,7 +24,11 @@ article,details{border-top:1px solid #e5ecf3;padding:14px 0}summary{cursor:point
 <div class="grid"><div>
 {% if role in ['manager','member'] %}<section><h2>{{'Pedido institucional' if role=='manager' else 'Solicitar atendimento'}}</h2>
 <form action="{{ request.script_root }}/pedido" method="post">{{token()}}<label>Serviço<select name="service">{% for s in services %}<option>{{s}}</option>{% endfor %}</select></label><button class="primary">Registrar pedido</button></form><small>Aguarde a confirmação do horário pela RAFAHMED.</small></section>{% endif %}
-{% if role=='admin' %}<section><h2>Nova instituição</h2><form action="{{ request.script_root }}/instituicao" method="post">{{token()}}<label>Nome<input name="name" required></label><label>Tipo<select name="kind"><option>Empresa</option><option>Igreja</option></select></label><button>Salvar instituição</button></form></section>{% endif %}
+{% if role=='admin' %}<section><details><summary>Instituições e vínculos ({{links|length}})</summary>
+{% for l in links %}<article><b>{{l.name}}</b><small>{{l.kind}} · Código local {{l.id}}</small>
+{% if l.company %}Diretório vinculado · {{l.company}}{% else %}Cadastro local{% endif %}
+<br><a href="{{request.script_root}}/?org={{l.id}}">Ver cadastros</a></article>{% endfor %}</details></section>
+<section><h2>Nova instituição</h2><form action="{{ request.script_root }}/instituicao" method="post">{{token()}}<label>Nome<input name="name" required></label><label>Tipo<select name="kind"><option>Empresa</option><option>Igreja</option></select></label><button>Salvar instituição</button></form></section>{% endif %}
 {% if role in ['admin','manager'] %}<section><h2>Convidar pessoa</h2><form action="{{ request.script_root }}/convidar" method="post">{{token()}}
 {% if role=='admin' %}<label>Perfil<select name="role"><option value="manager">Gestor da instituição</option><option value="member">Colaborador ou membro</option><option value="staff">Profissional RAFAHMED</option></select></label>{{orgselect()}}<small>O profissional da RAFAHMED atende os pedidos que lhe forem atribuídos.</small>{% else %}<p>O participante ficará vinculado a {{orgs[0].name}}.</p>{% endif %}
 <label>E-mail individual<input name="email" type="email" required></label><button class="primary">Gerar convite</button></form></section>
