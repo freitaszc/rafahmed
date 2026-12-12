@@ -3785,5 +3785,9 @@ def confirm_pix():
 # ------------------------------------------------------------------------------
 # Entry point
 # ------------------------------------------------------------------------------
+if os.environ.get('RAFAH_PORTAL_STAGE') == '1':
+    from portal.integration import mount
+    mount(app)
+
 if __name__ == '__main__':
     app.run(debug=os.getenv("FLASK_DEBUG", "0") == "1")
