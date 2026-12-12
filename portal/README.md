@@ -38,3 +38,13 @@ No servidor de homologação, definir RAFAH_PORTAL_STAGE=1 e executar uma vez:
 Iniciar o processo normal do app. O link em /login aparece quando a integração está habilitada. O endereço inicial é /portal/ e os convites são aceitos em /portal/ativar. A aplicação mantém as credenciais e cookies do portal separados da sessão clínica. Não há migração nem autenticação compartilhada.
 
 Para desligar o portal, remover RAFAH_PORTAL_STAGE do ambiente e reiniciar. Não apagar o banco. O teste SQLite exige SQLite 3.35 ou posterior. Para repetir o teste PostgreSQL em uma base de teste nova e descartável, definir PORTAL_TEST_URL e executar python -m unittest -v dentro de portal. Nunca usar credenciais reais em testes.
+
+## Diretório de instituições
+
+Para bases de homologação já inicializadas, execute o comando Flask upgrade-directory antes de iniciar a nova versão. Ele acrescenta a tabela de vínculos no banco do portal. Em novas bases init-portal já inclui a tabela. O administrador pode consultar os códigos em Instituições e vínculos. O vínculo é uma referência, sem sincronização automática e sem login compartilhado.
+
+Em homologação restrita, configure PORTAL_DIRECTORY_URL com uma conexão PostgreSQL privada de leitura para a base de testes, limitada a id e name de public.companies. Mantenha o mesmo diretório de origem. Não conceda acesso a contas, senhas, códigos de acesso ou dados assistenciais. Use um usuário restrito e conexão TLS verificada. Não inclua URLs com credenciais em comandos ou no Git.
+
+    python -m flask --app portal.portal:create_app link-company 42 --kind Empresa
+
+A consulta é uma prévia. Valide nome e tipo antes de repetir com --apply. Para uma instituição local preexistente use também --existing com o ID local conferido. Não associe instituições apenas por semelhança de nome. É possível escolher Igreja explicitamente. O vínculo não modifica a tabela de origem nem importa colaboradores. Uma divergência exige revisão manual.
