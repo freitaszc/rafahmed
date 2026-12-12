@@ -1,0 +1,28 @@
+# Portal interno RAFAHMED
+
+Versão de homologação independente. Usar somente dados fictícios. Esta aplicação não compartilha cookies, usuários, serviços ou tabelas com o sistema clínico. Não substituir o processo de produção por este servidor.
+
+## Teste isolado
+
+Use Python 3.12 e o diretório portal como raiz. Use um ambiente virtual separado. Para o navegador, use HTTPS de homologação com certificado confiável e um único processo com volume privado persistente. O cookie de sessão exige HTTPS. Não use o servidor de desenvolvimento na internet.
+
+```sh
+python -m pip install -r requirements.txt
+python -m unittest -v
+export PORTAL_SECRET="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+python -m flask --app portal:create_app init-portal paulo@example.org
+```
+
+A inicialização pede senha e cria o primeiro administrador em instance/portal.sqlite. Mantenha o segredo fora do Git e estável entre execuções. A entrada WSGI é portal:create_app(). O ambiente de homologação deve ser restrito a testadores.
+
+1. Em /entrar, use o administrador de teste e cadastre duas instituições.
+2. Gere um convite de gestor para cada instituição e um de profissional. Em navegadores distintos, abra /ativar com cada código, e-mail e senha de teste. O código expira em 24 horas, fica armazenado apenas como resumo criptográfico e é invalidado ao uso. Não há envio externo.
+3. Como gestor, convide um participante e registre uma campanha. Como participante, solicite consulta. Confira que o gestor só vê os pedidos institucionais.
+4. Como administrador, atribua o pedido a um profissional. Confira a agenda e o acompanhamento do participante. O horário é o de Brasília. O bloqueio de duplicidade cobre o mesmo início, sem cálculo da duração.
+5. Teste desligamento e reativação. O vínculo anterior não recupera automaticamente a sessão. Confira o histórico de ativações, desligamentos e reativações.
+
+## Limites
+
+A tabela outbox registra apenas o número do pedido e o estado do envio. Não há remetente SMTP ou entrega automática. A pesquisa de cadastros exibe até 200 resultados por filtro. O modelo utiliza um vínculo por conta. Convites, contas e agendas são exclusivos desta versão. A conta inicial não migra credenciais existentes.
+
+Antes de uso operacional, integrar ao provedor de identidade com recuperação e segundo fator, limitar tentativas, definir tratamento de dados e prazos de retenção, validar acesso por função e instituição, migrar para banco gerenciado com backup testado, revisar disponibilidade e desligamentos, implementar entrega de notificações com tentativas e controle de duplicação, e testar em homologação HTTPS. Contratos, planilhas e relatórios de NR-1 do protótipo ainda não foram migrados para este servidor.
