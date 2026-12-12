@@ -9,6 +9,11 @@ import click
 from flask import Flask, request, g, session, abort, redirect, render_template, flash, url_for
 from werkzeug.security import generate_password_hash, check_password_hash
 
+if __package__:
+    from . import directory
+else:
+    import directory
+
 PERSONAL = ('Clínica geral','Psicologia','Psiquiatria','Orientação')
 GROUP = ('Campanha','Treinamento','Palestra','Relatório institucional','Apoio à NR-1')
 ROLES = {'admin':'Administração', 'manager':'Gestão institucional', 'staff':'Profissional', 'member':'Participante'}
@@ -76,6 +81,8 @@ def create_app(config=None):
         c.execute('PRAGMA foreign_keys=ON')
         return c
 
+    directory.register(app,connect)
+
     @app.cli.command('init-portal')
     @click.argument('email')
     @click.password_option()
@@ -83,12 +90,17 @@ def create_app(config=None):
         if len(password)<12:
             raise click.ClickException('Use 12 caracteres ou mais.')
         with connect() as c:
-            c.executescript(SCHEMA)
+            c.executescript(SCHEMA+';'+directory.DDL+';')
             c.execute('BEGIN IMMEDIATE')
             if c.execute("SELECT 1 FROM account WHERE role='admin'").fetchone():
                 raise click.ClickException('Administrador já cadastrado.')
             c.execute("INSERT INTO account(name,email,password,role) VALUES('Paulo',?,?,'admin')",
                       (email.lower(),generate_password_hash(password)))
+
+    @app.cli.command('upgrade-directory')
+    def upgrade_directory():
+        with connect() as c:
+            c.execute(directory.DDL)
 
     @app.before_request
     def prepare():
@@ -153,7 +165,7 @@ def create_app(config=None):
     def home():
         u=g.user
         role=u['role']
-        orgs=people=staff=events=[]
+        orgs=people=staff=events=links=[]
         q=request.args.get('q','').strip()[:100]
         if role in ('admin','manager'):
             orgs=db().execute('SELECT * FROM org WHERE ? OR id=? ORDER BY name',(role=='admin',u['org'])).fetchall()
@@ -167,13 +179,15 @@ def create_app(config=None):
                 WHERE (? OR (h.org=? AND b.role='member')) AND (? IS NULL OR h.org=?) ORDER BY h.id DESC LIMIT 30""",
                 (role=='admin',u['org'],scope,scope)).fetchall()
         if role=='admin':
+            links=db().execute('''SELECT o.id,o.name,o.kind,l.company FROM org o
+                 LEFT JOIN directory_link l ON l.org=o.id ORDER BY o.name''').fetchall()
             staff=db().execute("SELECT id,name FROM account WHERE role='staff' AND active=1").fetchall()
         where,args={'admin':('1=1',()),'manager':("t.org=? AND t.kind='institution'",(u['org'],)),
                     'staff':('t.staff=?',(u['id'],)),'member':('t.owner=?',(u['id'],))}[role]
         tickets=db().execute("""SELECT t.*,a.name requester,o.name institution,s.name professional FROM ticket t
                   JOIN account a ON t.owner=a.id JOIN org o ON o.id=t.org LEFT JOIN account s ON t.staff=s.id WHERE """
                   +where+' ORDER BY t.id DESC',args).fetchall()
-        return render_template('portal.html',mode='home',roles=ROLES,orgs=orgs,people=people,staff=staff,tickets=tickets,
+        return render_template('portal.html',mode='home',links=links,roles=ROLES,orgs=orgs,people=people,staff=staff,tickets=tickets,
                                events=events,services=GROUP if role=='manager' else PERSONAL,q=q)
 
     @app.post('/<action>')
