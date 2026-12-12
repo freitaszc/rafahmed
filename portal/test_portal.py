@@ -1,0 +1,70 @@
+import unittest, tempfile, sqlite3, re
+from portal import create_app
+
+class Flow(unittest.TestCase):
+    def test_cycle(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path=folder+'/test.db'
+            app=create_app(dict(TESTING=True, SECRET_KEY='x'*48,DATABASE=path,SESSION_COOKIE_SECURE=False))
+            pwd='ficticio-teste-123'
+            init=app.test_cli_runner().invoke(args=['init-portal','admin@example.org','--password',pwd])
+            self.assertEqual(init.exit_code,0,init.output)
+            def post(c,url,status=302,**data):
+                with c.session_transaction() as s:
+                    data['csrf']=s['csrf']
+                r=c.post('/'+url,data=data)
+                self.assertEqual(r.status_code,status,(url,r.status_code))
+                return r.get_data(as_text=True)
+            def login(c,email):
+                c.get('/entrar')
+                post(c,'entrar',email=email,password=pwd)
+                return c.get('/').get_data(as_text=True)
+            admin=app.test_client()
+            login(admin,'admin@example.org')
+            self.assertEqual(admin.post('/instituicao').status_code,403)
+            for name,kind in [('CIPALAM','Empresa'),('Igreja exemplo','Igreja')]:
+                post(admin,'instituicao',name=name,kind=kind)
+            def invite(c,role,org,name):
+                email=name+'@example.org'
+                html=post(c,'convidar',200,email=email,org=org,role=role)
+                code=re.search('<code>(.*?)</code>',html)[1]
+                client=app.test_client()
+                client.get('/ativar')
+                values=dict(email=email,name=name,code=code,password=pwd)
+                post(client,'ativar',**values)
+                client.get('/entrar')
+                post(client,'ativar',400,**values)
+                login(client,email)
+                return client
+            a=invite(admin,'manager',1,'Alice')
+            b=invite(admin,'manager',2,'Bia')
+            member=invite(a,'admin',2,'Carlos')
+            doctor=invite(admin,'staff',None,'Dora')
+            other=invite(admin,'staff',None,'Eva')
+            def view(c,url='/'):
+                return c.get(url).get_data(as_text=True)
+            self.assertIn('Carlos',view(a))
+            self.assertNotIn('Carlos',view(b,'/?org=1'))
+            post(b,'situacao',403,id=4)
+            post(member,'convidar',403)
+            post(member,'pedido',service='Psiquiatria')
+            self.assertNotIn('Psiquiatria',view(a))
+            post(a,'pedido',service='Campanha')
+            self.assertNotIn('RM2',view(b))
+            self.assertIn('RM1',view(admin))
+            ag=dict(staff=5,slot='2099-10-03T11:30')
+            post(a,'agendar',403,id=1,**ag)
+            post(admin,'agendar',id=1,**ag)
+            post(admin,'agendar',409,id=2,**ag)
+            self.assertIn('Carlos',view(doctor))
+            self.assertNotIn('Carlos',view(other))
+            self.assertIn('Dora',view(member))
+            post(a,'situacao',id=4)
+            self.assertEqual(member.get('/').status_code,302)
+            post(a,'situacao',id=4)
+            self.assertEqual(member.get('/').status_code,302)
+            self.assertIn('Dora',login(member,'Carlos@example.org'))
+            with sqlite3.connect(path) as db:
+                self.assertEqual(db.execute('SELECT count(*) FROM outbox').fetchone()[0],2)
+                self.assertFalse(db.execute('SELECT 1 FROM invite').fetchone())
+                self.assertFalse(db.execute('SELECT 1 FROM account WHERE password=?',(pwd,)).fetchone())
