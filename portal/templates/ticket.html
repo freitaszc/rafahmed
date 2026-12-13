@@ -1,0 +1,21 @@
+{% extends '_layout.html' %}{% block content %}{% import '_macros.html' as m with context %}
+<small>{{'Atividade institucional' if t.kind=='institution' else 'Atendimento individual'}} · {{t.institution}}</small><h1>{{protocol}} · {{t.service}}</h1>
+<p><a href="{{ request.script_root }}/">Voltar ao painel</a></p>
+<div class="grid"><div><section><h2>Situação: {{t.state}}</h2>
+{% if t.starts %}<p>{{t.starts|brt}} a {{(t.ends)|brt}} (horário de Brasília) · {{t.duration}} min</p><p>{{'Equipe' if team|length>1 else 'Responsável'}}: {% for p in team %}{{p.name}}{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endif %}
+{% if g.user.role in ['admin','staff'] %}<p>Solicitante: {{t.requester}}</p>{% endif %}
+<small>Este registro contém apenas dados operacionais. Informações clínicas não são registradas no portal.</small>
+{% if g.user.role=='admin' %}
+{% if t.state=='Recebido' %}<form method="post" action="{{ request.script_root }}/pedido/{{t.id}}/analisar">{{m.token()}}<button>Marcar em análise</button></form>{% endif %}
+{% if t.state in ['Recebido','Em análise','Agendado'] %}<form method="post" action="{{ request.script_root }}/pedido/{{t.id}}/{{'reagendar' if t.state=='Agendado' else 'agendar'}}">{{m.token()}}
+<label>{{'Responsável' if t.kind=='individual' else 'Profissionais (um ou mais)'}}<select name="staff" required {% if t.kind=='institution' %}multiple size="4"{% endif %}>{% for p in staff %}<option value="{{p.id}}">{{p.name}}{% if p.title %} · {{p.title}}{% endif %}</option>{% endfor %}</select></label>
+<label>Início (horário de Brasília)<input type="datetime-local" name="slot" required></label>
+<label>Duração<select name="duration">{% for d in durations %}<option value="{{d}}" {% if d==60 %}selected{% endif %}>{{d}} minutos</option>{% endfor %}</select></label>
+<button class="primary">{{'Reagendar' if t.state=='Agendado' else 'Agendar'}}</button></form>{% endif %}
+<p><a href="https://wa.me/?text={{ ('RAFAHMED: pedido ' ~ protocol ~ '. Acesse ' ~ link)|urlencode }}" target="_blank" rel="noopener noreferrer">Abrir no WhatsApp (mensagem mínima, escolha o contato)</a> · ou copie: <code>{{protocol}} {{link}}</code></p>
+{% endif %}
+{% if t.state=='Agendado' and g.user.role in ['admin','staff'] %}<form method="post" action="{{ request.script_root }}/pedido/{{t.id}}/concluir">{{m.token()}}<button>Marcar como concluído</button></form>{% endif %}
+{% if t.state in ['Recebido','Em análise','Agendado'] and (g.user.role=='admin' or t.owner==g.user.id) %}<form method="post" action="{{ request.script_root }}/pedido/{{t.id}}/cancelar">{{m.token()}}<button>Cancelar pedido</button></form>{% endif %}
+</section></div><div><section><h2>Histórico</h2>
+{% for e in events %}<article><b>{{e.state}}</b><small>{{e.created|brt}}{% if e.actor and g.user.role=='admin' %} · {{e.actor}}{% elif e.role=='admin' %} · Central RAFAHMED{% endif %}</small></article>{% else %}Sem registros.{% endfor %}</section></div></div>
+{% endblock %}

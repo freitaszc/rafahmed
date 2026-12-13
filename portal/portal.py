@@ -28,6 +28,10 @@ KINDS = ('Empresa','Igreja')
 UNIT_KINDS = {'Empresa':('Unidade','Setor','Grupo'),'Igreja':('Programa','Unidade')}
 CHURCH_PROGRAMS = ('Comunhão','Servir','PastoreAR')
 PROGRAM_TEXT = {'Comunhão':'membros e famílias','Servir':'voluntários e lideranças','PastoreAR':'pastores e famílias pastorais'}
+STATES = ('Recebido','Em análise','Agendado','Concluído','Cancelado')
+OPEN_STATES = ('Recebido','Em análise','Agendado')
+DURATIONS = (30,45,60,90,120,180,240,480)
+ZONE = ZoneInfo('America/Sao_Paulo')
 STAFF_TITLES = ('Medicina','Psicologia','Psiquiatria','Enfermagem','Outra profissão de saúde')
 PUBLIC = ('login','activate','static','verify','recover','reset_password')
 SMALL_BODY = 32*1024
@@ -96,6 +100,85 @@ def check_contract(org_id,service):
         return
     abort(400,'Serviço não previsto no contrato vigente da instituição.')
 
+def protocol(tid):
+    return f'RM{tid}'
+
+def ticket_event(tid,state):
+    db().execute('INSERT INTO ticket_event(ticket,actor,state,created) VALUES(?,?,?,?)',(tid,g.user['id'],state,now()))
+
+def visible_ticket(tid):
+    """Pedido que o usuário pode ver. Gestor: só institucionais da própria instituição; profissional: só atribuídos;
+    participante: só os próprios. Consultas individuais nunca aparecem para a gestão institucional."""
+    u=g.user
+    t=one("""SELECT t.*,a.name requester,o.name institution,o.kind org_kind,s.name professional FROM ticket t
+             JOIN account a ON a.id=t.owner JOIN org o ON o.id=t.org LEFT JOIN account s ON s.id=t.staff WHERE t.id=?""",tid)
+    if not t:
+        abort(404)
+    ok={'admin':True,'manager':t['kind']=='institution' and t['org']==u['org'],'member':t['owner']==u['id'],
+        'staff':bool(one('SELECT 1 FROM assignment WHERE ticket=? AND staff=? AND active=1',tid,u['id']))}[u['role']]
+    if not ok:
+        abort(403)
+    return t
+
+def parse_slot(value):
+    try:
+        slot=datetime.strptime(value,'%Y-%m-%dT%H:%M').replace(tzinfo=ZONE)
+    except (TypeError,ValueError):
+        abort(400,'Data e horário inválidos.')
+    if slot<=datetime.now(ZONE):
+        abort(400,'Escolha um horário futuro (horário de Brasília).')
+    return slot
+
+def schedule(app,tid,staff_ids,slot,minutes,reschedule=False):
+    """Agenda dentro da transação já aberta (BEGIN IMMEDIATE no SQLite, trava consultiva no PostgreSQL), de modo
+    que a verificação de sobreposição e a gravação acontecem sem concorrência."""
+    try:
+        tid=int(tid)
+    except (TypeError,ValueError):
+        abort(400)
+    t=one('SELECT t.*,a.active owner_active FROM ticket t JOIN account a ON a.id=t.owner WHERE t.id=?',tid)
+    if not t:
+        abort(404)
+    allowed=('Agendado',) if reschedule else ('Recebido','Em análise')
+    if t['state'] not in allowed or not t['owner_active']:
+        abort(409,'O pedido não está em situação que permita esta operação.')
+    staff_ids=list(dict.fromkeys(int(x) for x in staff_ids if str(x).isdigit()))
+    if not staff_ids or (t['kind']=='individual' and len(staff_ids)!=1) or len(staff_ids)>10:
+        abort(400,'Consulta individual tem um responsável; atividades institucionais aceitam um ou mais profissionais.')
+    if minutes not in DURATIONS:
+        abort(400,'Duração inválida.')
+    start=int(slot.timestamp())
+    end=start+minutes*60
+    for sid in staff_ids:
+        p=one("SELECT name FROM account WHERE id=? AND active=1 AND role='staff'",sid)
+        if not p:
+            abort(400,'Profissional inválido ou desligado.')
+        clash=one("""SELECT 1 FROM assignment a JOIN ticket t ON t.id=a.ticket WHERE a.staff=? AND a.active=1
+                     AND t.state='Agendado' AND a.ticket<>? AND a.starts<? AND a.ends>?""",sid,tid,end,start) or \
+              one('SELECT 1 FROM unavailability WHERE staff=? AND starts<? AND ends>?',sid,end,start)
+        if clash:
+            abort(409,f"Horário indisponível para {p['name']}: há sobreposição com outra atividade ou bloqueio de agenda.")
+    if t['kind']=='individual' and one("""SELECT 1 FROM ticket WHERE owner=? AND id<>? AND kind='individual' AND state='Agendado'
+            AND starts<? AND ends>?""",t['owner'],tid,end,start):
+        abort(409,'O participante já tem outro atendimento nesse horário.')
+    db().execute('DELETE FROM assignment WHERE ticket=?',(tid,))
+    for sid in staff_ids:
+        db().execute('INSERT INTO assignment(ticket,staff,starts,ends,active) VALUES(?,?,?,?,1)',(tid,sid,start,end))
+    try:
+        db().execute("""UPDATE ticket SET staff=?,slot=?,starts=?,ends=?,duration=?,state='Agendado' WHERE id=?""",
+                     (staff_ids[0],slot.strftime('%Y-%m-%d %H:%M'),start,end,minutes,tid))
+    except app.integrity_errors:
+        abort(409,'Horário indisponível.')
+    ticket_event(tid,'Reagendado' if reschedule else 'Agendado')
+    notify_owner(app,t)
+
+def notify_owner(app,t):
+    """Aviso ao solicitante: somente protocolo e link autenticado."""
+    owner=one('SELECT email FROM account WHERE id=?',t['owner'])
+    n=one('SELECT count(*) FROM ticket_event WHERE ticket=?',t['id'])[0]
+    notify.enqueue(db(),'andamento',f"andamento:{t['id']}:{n}",owner['email'],f"RAFAHMED: pedido {protocol(t['id'])} atualizado",
+                   f"Seu pedido {protocol(t['id'])} foi atualizado. Acompanhe em: {app.link('ticket_page',tid=t['id'])}")
+
 def create_invite(app,email,org,role,unit=None,title=None):
     code=secrets.token_urlsafe(24)
     db().execute('DELETE FROM invite WHERE email=? AND (org=? OR (org IS NULL AND ? IS NULL)) AND role=?',(email,org,org,role))
@@ -152,6 +235,12 @@ def create_app(config=None):
             return base+url_for(endpoint,**values)[len(request.script_root):]
         return url_for(endpoint,_external=True,**values)
     app.link=link
+
+    @app.template_filter('brt')
+    def brt(value):
+        if value is None:
+            return ''
+        return datetime.fromtimestamp(int(value),ZONE).strftime('%d/%m/%Y %H:%M')
 
     directory.register(app,connect)
 
@@ -426,13 +515,13 @@ def create_app(config=None):
                  LEFT JOIN directory_link l ON l.org=o.id ORDER BY o.name''').fetchall()
             staff=db().execute("SELECT id,name FROM account WHERE role='staff' AND active=1").fetchall()
         where,args={'admin':('1=1',()),'manager':("t.org=? AND t.kind='institution'",(u['org'],)),
-                    'staff':('t.staff=?',(u['id'],)),'member':('t.owner=?',(u['id'],))}[role]
+                    'staff':('EXISTS(SELECT 1 FROM assignment x WHERE x.ticket=t.id AND x.staff=? AND x.active=1)',(u['id'],)),'member':('t.owner=?',(u['id'],))}[role]
         tickets=db().execute("""SELECT t.*,a.name requester,o.name institution,s.name professional FROM ticket t
                   JOIN account a ON t.owner=a.id JOIN org o ON o.id=t.org LEFT JOIN account s ON t.staff=s.id WHERE """
                   +where+' ORDER BY t.id DESC',args).fetchall()
         return render_template('portal.html',mode='home',links=links,roles=ROLES,orgs=orgs,people=people,staff=staff,tickets=tickets,
                                events=events,services=GROUP if role=='manager' else PERSONAL,q=q,invites=invites,units=units,
-                               titles=STAFF_TITLES,now=now())
+                               titles=STAFF_TITLES,now=now(),durations=DURATIONS)
 
     @app.get('/instituicao/<int:oid>')
     def org_page(oid):
@@ -552,6 +641,77 @@ def create_app(config=None):
         db().commit()
         return render_template('import.html',org=o,stage='codes',codes=codes,activate=link('activate'))
 
+    @app.get('/pedido/<int:tid>')
+    def ticket_page(tid):
+        t=visible_ticket(tid)
+        events=db().execute("""SELECT e.state,e.created,a.name actor,a.role FROM ticket_event e LEFT JOIN account a ON a.id=e.actor
+                               WHERE e.ticket=? ORDER BY e.id""",(tid,)).fetchall()
+        team=db().execute("""SELECT a.name FROM assignment x JOIN account a ON a.id=x.staff WHERE x.ticket=? AND x.active=1 ORDER BY a.name""",(tid,)).fetchall()
+        staff=db().execute("SELECT id,name,title FROM account WHERE role='staff' AND active=1 ORDER BY name").fetchall() if g.user['role']=='admin' else []
+        return render_template('ticket.html',t=t,events=events,team=team,staff=staff,durations=DURATIONS,protocol=protocol(tid),
+                               link=link('ticket_page',tid=tid))
+
+    @app.post('/pedido/<int:tid>/<op>')
+    def ticket_change(tid,op):
+        u=g.user
+        t=visible_ticket(tid)
+        role=u['role']
+        if op=='analisar' and role=='admin':
+            target,allowed='Em análise',('Recebido',)
+        elif op=='concluir' and role in ('admin','staff'):
+            target,allowed='Concluído',('Agendado',)
+        elif op=='cancelar' and (role=='admin' or (t['owner']==u['id'] and role in ('member','manager'))):
+            target,allowed='Cancelado',OPEN_STATES
+        elif op in ('agendar','reagendar') and role=='admin':
+            schedule(app,tid,request.form.getlist('staff'),parse_slot(request.form.get('slot')),
+                     request.form.get('duration',60,type=int),reschedule=op=='reagendar')
+            db().commit()
+            flash(f'{protocol(tid)} {"reagendado" if op=="reagendar" else "agendado"}. Horário de Brasília.')
+            return redirect(url_for('ticket_page',tid=tid))
+        else:
+            abort(403)
+        if not db().execute('UPDATE ticket SET state=? WHERE id=? AND state IN ({})'.format(','.join('?'*len(allowed))),
+                            (target,tid)+tuple(allowed)).rowcount:
+            abort(409,'O pedido mudou de situação. Atualize a página.')
+        if target=='Cancelado':
+            db().execute('UPDATE assignment SET active=0 WHERE ticket=?',(tid,))
+        ticket_event(tid,target)
+        notify_owner(app,t)
+        db().commit()
+        flash(f'{protocol(tid)}: {target}.')
+        return redirect(url_for('ticket_page',tid=tid) if target!='Cancelado' or role=='admin' else url_for('home'))
+
+    @app.route('/agenda',methods=['GET','POST'])
+    def agenda():
+        """Agenda do profissional: atividades atribuídas e bloqueios de indisponibilidade."""
+        u=g.user
+        if u['role'] not in ('staff','admin'):
+            abort(403)
+        who=request.values.get('staff',type=int) if u['role']=='admin' else u['id']
+        if request.method=='POST':
+            if u['role']!='staff':
+                abort(403)
+            if request.form.get('remove'):
+                db().execute('DELETE FROM unavailability WHERE id=? AND staff=?',(request.form.get('remove',type=int),u['id']))
+            else:
+                slot=parse_slot(request.form.get('slot'))
+                minutes=request.form.get('duration',60,type=int)
+                if minutes not in DURATIONS:
+                    abort(400,'Duração inválida.')
+                start=int(slot.timestamp())
+                if one("""SELECT 1 FROM assignment a JOIN ticket t ON t.id=a.ticket WHERE a.staff=? AND a.active=1 AND t.state='Agendado'
+                          AND a.starts<? AND a.ends>?""",u['id'],start+minutes*60,start):
+                    abort(409,'Há atividade agendada nesse período. Peça reagendamento à central.')
+                db().execute('INSERT INTO unavailability(staff,starts,ends) VALUES(?,?,?)',(u['id'],start,start+minutes*60))
+            db().commit()
+            flash('Agenda atualizada.')
+            return redirect(url_for('agenda'))
+        items=db().execute("""SELECT t.id,t.service,t.kind,t.state,x.starts,x.ends,o.name institution FROM assignment x
+            JOIN ticket t ON t.id=x.ticket JOIN org o ON o.id=t.org WHERE x.staff=? AND x.active=1 ORDER BY x.starts""",(who,)).fetchall()
+        blocks=db().execute('SELECT * FROM unavailability WHERE staff=? AND ends>? ORDER BY starts',(who,now())).fetchall()
+        staff=db().execute("SELECT id,name FROM account WHERE role='staff' ORDER BY name").fetchall() if u['role']=='admin' else []
+        return render_template('agenda.html',items=items,blocks=blocks,durations=DURATIONS,staff=staff,who=who)
+
     @app.post('/<action>')
     def change(action):
         u=g.user
@@ -615,28 +775,21 @@ def create_app(config=None):
             if service not in (GROUP if role=='manager' else PERSONAL):
                 abort(400)
             check_contract(u['org'],service)
-            tid=db().execute('INSERT INTO ticket(owner,org,kind,service) VALUES(?,?,?,?) RETURNING id',
-                (u['id'],u['org'],'institution' if role=='manager' else 'individual',service)).fetchone()[0]
+            if one("SELECT 1 FROM ticket WHERE owner=? AND service=? AND state='Recebido' AND created_at>?",u['id'],service,now()-120):
+                flash('Este pedido já foi registrado há instantes. Acompanhe abaixo.')
+                return redirect(url_for('home'))
+            tid=db().execute('INSERT INTO ticket(owner,org,kind,service,created_at) VALUES(?,?,?,?,?) RETURNING id',
+                (u['id'],u['org'],'institution' if role=='manager' else 'individual',service,now())).fetchone()[0]
             db().execute('INSERT INTO outbox(ticket) VALUES(?)',(tid,))
+            ticket_event(tid,'Recebido')
+            notify.enqueue(db(),'pedido',f'pedido:{tid}',app.config['NOTIFY_TO'],f'RAFAHMED: novo pedido {protocol(tid)}',
+                           f'Novo pedido {protocol(tid)} recebido no portal. Acesse com sua conta: {link("ticket_page",tid=tid)}')
+            db().commit()
+            flash(f'Pedido {protocol(tid)} registrado. A RAFAHMED vai analisar e confirmar o horário.')
+            return redirect(url_for('home'))
         elif action=='agendar' and role=='admin':
-            staff=required('staff')
-            if not one("SELECT id FROM account WHERE id=? AND active=1 AND role='staff'",staff):
-                abort(400)
-            zone=ZoneInfo('America/Sao_Paulo')
-            try:
-                slot=datetime.strptime(required('slot'),'%Y-%m-%dT%H:%M').replace(tzinfo=zone)
-            except ValueError:
-                abort(400)
-            if slot<=datetime.now(zone):
-                abort(400)
-            try:
-                changed=db().execute("""UPDATE ticket SET staff=?,slot=?,state='Agendado'
-                WHERE id=? AND state='Recebido' AND owner IN (SELECT id FROM account WHERE active=1)""",
-                (staff,slot.strftime('%Y-%m-%d %H:%M'),required('id'))).rowcount
-            except errors:
-                changed=0
-            if not changed:
-                abort(409)
+            schedule(app,required('id'),request.form.getlist('staff'),parse_slot(request.form.get('slot')),
+                     request.form.get('duration',60,type=int))
         else:
             abort(403)
         db().commit()

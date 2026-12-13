@@ -1,0 +1,7 @@
+{% extends '_layout.html' %}{% block content %}{% import '_macros.html' as m with context %}
+<h1>Agenda profissional</h1><p><a href="{{ request.script_root }}/">Voltar ao painel</a> · Horário de Brasília. Somente atividades atribuídas.</p>
+{% if g.user.role=='admin' %}<form method="get"><label>Profissional<select name="staff">{% for p in staff %}<option value="{{p.id}}" {% if p.id==who %}selected{% endif %}>{{p.name}}</option>{% endfor %}</select></label><button>Ver agenda</button></form>{% endif %}
+<div class="grid"><div><section><h2>Atividades</h2>{% for i in items %}<article><a href="{{ request.script_root }}/pedido/{{i.id}}">RM{{i.id}}</a> · {{i.service}} · {{i.state}}<small>{{i.starts|brt}} a {{i.ends|brt}} · {{i.institution}}</small></article>{% else %}Nenhuma atividade atribuída.{% endfor %}</section></div>
+<div><section><h2>Indisponibilidade</h2>{% for b in blocks %}<article class="row"><div>{{b.starts|brt}} a {{b.ends|brt}}</div>{% if g.user.role=='staff' %}<form method="post">{{m.token()}}<input type="hidden" name="remove" value="{{b.id}}"><button>Remover</button></form>{% endif %}</article>{% else %}Nenhum bloqueio.{% endfor %}
+{% if g.user.role=='staff' %}<form method="post">{{m.token()}}<label>Início<input type="datetime-local" name="slot" required></label><label>Duração<select name="duration">{% for d in durations %}<option value="{{d}}">{{d}} minutos</option>{% endfor %}</select></label><button>Bloquear período</button></form>{% endif %}</section></div></div>
+{% endblock %}
