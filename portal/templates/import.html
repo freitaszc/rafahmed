@@ -1,0 +1,12 @@
+{% extends '_layout.html' %}{% block content %}{% import '_macros.html' as m with context %}
+<small>{{org.kind}}</small><h1>Importar participantes · {{org.name}}</h1><p><a href="{{ request.script_root }}/">Voltar ao painel</a></p>
+{% if stage=='form' %}<section class="entry"><p>Envie CSV (separado por vírgula ou ponto e vírgula) ou XLSX com cabeçalho na primeira linha. Coluna obrigatória: <b>email</b>. Opcionais: <b>nome</b> (apenas para conferência, não é gravado) e <b>setor</b>, <b>unidade</b>, <b>grupo</b> ou <b>programa</b> já cadastrados. Até 500 linhas.</p>
+<form method="post" enctype="multipart/form-data" action="{{ request.script_root }}/importar">{{m.token()}}<input type="hidden" name="org" value="{{org.id}}"><label>Arquivo<input type="file" name="file" accept=".csv,.xlsx" required></label><button class="primary">Ver prévia</button></form><small>Nada é gravado antes da confirmação. Cada pessoa válida recebe um convite individual de uso único.</small></section>
+{% elif stage=='preview' %}<section><h2>Prévia: {{valid}} de {{items|length}} linha(s) válidas</h2>
+<table><thead><tr><th>Linha</th><th>E-mail</th><th>Nome</th><th>Unidade</th><th>Situação</th></tr></thead><tbody>
+{% for i in items %}<tr><td>{{i.line}}</td><td>{{i.email}}</td><td>{{i.name}}</td><td>{{i.unit_name}}</td><td>{{'Pronto para convite' if i.status=='ok' else i.status}}</td></tr>{% endfor %}</tbody></table>
+{% if valid %}<form method="post" action="{{ request.script_root }}/importar/confirmar">{{m.token()}}<input type="hidden" name="org" value="{{org.id}}"><input type="hidden" name="token" value="{{token}}"><button class="primary">Gerar {{valid}} convite(s)</button></form>{% endif %}
+<a href="{{ request.script_root }}/importar?org={{org.id}}">Enviar outro arquivo</a></section>
+{% else %}<section><h2>{{codes|length}} convite(s) gerado(s)</h2><p>Copie agora. Os códigos valem 24 horas, são de uso único e não ficarão visíveis depois. Endereço de ativação: <code>{{activate}}</code></p>
+<table><thead><tr><th>E-mail</th><th>Código</th></tr></thead><tbody>{% for e,c in codes %}<tr><td>{{e}}</td><td><code>{{c}}</code></td></tr>{% endfor %}</tbody></table></section>{% endif %}
+{% endblock %}

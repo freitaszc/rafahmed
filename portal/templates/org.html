@@ -1,0 +1,20 @@
+{% extends '_layout.html' %}{% block content %}{% import '_macros.html' as m with context %}
+<small>{{org.kind}}</small><h1>{{org.name}}</h1><p><a href="{{ request.script_root }}/">Voltar ao painel</a></p>
+<div class="grid"><div>
+<section><h2>{{'Programas e unidades' if org.kind=='Igreja' else 'Unidades, setores e grupos'}}</h2>
+{% for u in units %}<article><b>{{u.name}}</b><small>{{u.kind}}{% if u.kind=='Programa' %} · {{program_text.get(u.name,'')}}{% endif %} · {{u.people}} pessoa(s) ativa(s)</small></article>{% else %}<p>Nenhum cadastro.</p>{% endfor %}
+{% if org.kind=='Igreja' %}<small>Programas disponíveis: Comunhão (membros e famílias), Servir (voluntários e lideranças) e PastoreAR (pastores e famílias pastorais), com atendimento clínico, psicológico e psiquiátrico online.</small>{% endif %}
+<form method="post" action="{{ request.script_root }}/instituicao/{{org.id}}/unidade">{{m.token()}}<label>Tipo<select name="kind">{% for k in unit_kinds %}<option>{{k}}</option>{% endfor %}</select></label>
+<label>Nome{% if org.kind=='Igreja' %} (programa: {{programs|join(', ')}}){% endif %}<input name="name" maxlength="100" required></label><button>Adicionar</button></form></section>
+</div><div>
+<section><h2>Contratos e serviços</h2><small>A RAFAHMED presta serviços de saúde ocupacional e cuidado em saúde mental contratados pela instituição. Não é operadora de plano de saúde.</small>
+{% for c in contracts %}<article><b>Contrato {{c.code}}</b> · {{'Ativo' if c.active else 'Encerrado'}}<small>Vigência {{c.starts}} a {{c.ends}}{% if c.responsible %} · Responsável: {{c.responsible}}{% endif %}</small>
+<p>{% for sv in services[c.id] %}{{sv.service}}{% if sv.quota and g.user.role=='admin' %} (limite {{sv.quota}}){% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</p>
+{% if g.user.role=='admin' and c.active %}<form method="post" action="{{ request.script_root }}/instituicao/{{org.id}}/contrato/{{c.id}}/encerrar">{{m.token()}}<button>Encerrar contrato</button></form>{% endif %}</article>{% else %}<p>Nenhum contrato cadastrado.</p>{% endfor %}
+{% if g.user.role=='admin' %}<details><summary>Cadastrar contrato</summary><form method="post" action="{{ request.script_root }}/instituicao/{{org.id}}/contrato">{{m.token()}}
+<label>Código interno<input name="code" maxlength="40" required></label><label>Início<input type="date" name="starts" required></label><label>Fim<input type="date" name="ends" required></label>
+<label>Responsável na instituição (opcional)<input name="responsible" maxlength="100"></label>
+<fieldset><legend>Serviços contratados e limite por vigência (opcional)</legend>{% for sv in all_services %}<label><input type="checkbox" name="service" value="{{sv}}" style="width:auto"> {{sv}}</label><input type="number" min="1" name="quota_{{sv}}" placeholder="Sem limite" aria-label="Limite para {{sv}}">{% endfor %}</fieldset>
+<button class="primary">Salvar contrato</button></form></details>{% endif %}</section>
+</div></div>
+{% endblock %}
