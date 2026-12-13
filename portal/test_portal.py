@@ -9,7 +9,7 @@ class Flow(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path=folder+'/test.db'
             path=os.environ.get("PORTAL_TEST_URL") or path
-            app=create_app(dict(TESTING=True, SECRET_KEY='x'*48,DATABASE=path,SESSION_COOKIE_SECURE=False))
+            app=create_app(dict(TESTING=True, SECRET_KEY='x'*48,DATABASE=path,SESSION_COOKIE_SECURE=False,REQUIRE_TOTP=False))  # 2FA coberto em test_security
             pwd='ficticio-teste-123'
             init=app.test_cli_runner().invoke(args=['init-portal','admin@example.org','--password',pwd])
             self.assertEqual(init.exit_code,0,init.output)
