@@ -30,15 +30,15 @@ MIGRATIONS = [
     ]),
     (2, 'autenticação, recuperação e notificações', [
         "ALTER TABLE account ADD COLUMN totp TEXT",
-        "ALTER TABLE account ADD COLUMN totp_step INTEGER DEFAULT 0",
-        f"CREATE TABLE attempt(id {PK},key TEXT NOT NULL,at INTEGER NOT NULL)",
+        "ALTER TABLE account ADD COLUMN totp_step BIGINT DEFAULT 0",
+        f"CREATE TABLE attempt(id {PK},key TEXT NOT NULL,at BIGINT NOT NULL)",
         "CREATE INDEX attempt_key ON attempt(key,at)",
-        "CREATE TABLE reset(hash TEXT PRIMARY KEY,account INTEGER NOT NULL REFERENCES account,expires INTEGER NOT NULL,used INTEGER NOT NULL DEFAULT 0)",
+        "CREATE TABLE reset(hash TEXT PRIMARY KEY,account INTEGER NOT NULL REFERENCES account,expires BIGINT NOT NULL,used INTEGER NOT NULL DEFAULT 0)",
         f"""CREATE TABLE message(id {PK},kind TEXT NOT NULL,dedup TEXT NOT NULL UNIQUE,recipient TEXT NOT NULL,
  subject TEXT NOT NULL,body TEXT,state TEXT NOT NULL DEFAULT 'pendente',attempts INTEGER NOT NULL DEFAULT 0,
- next_at INTEGER NOT NULL DEFAULT 0,last_error TEXT,created INTEGER NOT NULL,sent_at INTEGER)""",
+ next_at BIGINT NOT NULL DEFAULT 0,last_error TEXT,created BIGINT NOT NULL,sent_at BIGINT)""",
         "CREATE INDEX message_queue ON message(state,next_at)",
-        f"""CREATE TABLE delivery(id {PK},message INTEGER NOT NULL REFERENCES message,at INTEGER NOT NULL,
+        f"""CREATE TABLE delivery(id {PK},message INTEGER NOT NULL REFERENCES message,at BIGINT NOT NULL,
  backend TEXT NOT NULL,result TEXT NOT NULL,detail TEXT)""",
     ]),
     (3, 'estrutura institucional, contratos e importação', [
@@ -46,7 +46,7 @@ MIGRATIONS = [
  CHECK(kind IN ('Unidade','Setor','Grupo','Programa')),name TEXT NOT NULL,active INTEGER NOT NULL DEFAULT 1)""",
         "CREATE UNIQUE INDEX unit_name ON unit(org,kind,lower(name))",
         f"""CREATE TABLE contract(id {PK},org INTEGER NOT NULL REFERENCES org,code TEXT NOT NULL,starts TEXT NOT NULL,
- ends TEXT NOT NULL,responsible TEXT,active INTEGER NOT NULL DEFAULT 1,created INTEGER NOT NULL,CHECK(starts<=ends))""",
+ ends TEXT NOT NULL,responsible TEXT,active INTEGER NOT NULL DEFAULT 1,created BIGINT NOT NULL,CHECK(starts<=ends))""",
         "CREATE UNIQUE INDEX contract_code ON contract(org,code)",
         """CREATE TABLE contract_service(contract INTEGER NOT NULL REFERENCES contract,service TEXT NOT NULL,
  quota INTEGER CHECK(quota IS NULL OR quota>0),PRIMARY KEY(contract,service))""",
@@ -55,11 +55,44 @@ MIGRATIONS = [
         "ALTER TABLE account ADD COLUMN title TEXT",
         "ALTER TABLE invite ADD COLUMN title TEXT",
         f"""CREATE TABLE import_batch(id {PK},token TEXT NOT NULL UNIQUE,org INTEGER NOT NULL REFERENCES org,
- creator INTEGER NOT NULL REFERENCES account,created INTEGER NOT NULL,rows TEXT NOT NULL)""",
+ creator INTEGER NOT NULL REFERENCES account,created BIGINT NOT NULL,rows TEXT NOT NULL)""",
+    ]),
+    (4, 'pedidos com histórico, atribuições e agenda por duração', [
+        "ALTER TABLE ticket ADD COLUMN starts BIGINT",
+        "ALTER TABLE ticket ADD COLUMN ends BIGINT",
+        "ALTER TABLE ticket ADD COLUMN duration INTEGER",
+        "ALTER TABLE ticket ADD COLUMN created_at BIGINT",
+        """CREATE TABLE assignment(ticket INTEGER NOT NULL REFERENCES ticket,staff INTEGER NOT NULL REFERENCES account,
+ starts BIGINT NOT NULL,ends BIGINT NOT NULL,active INTEGER NOT NULL DEFAULT 1,PRIMARY KEY(ticket,staff),CHECK(starts<ends))""",
+        "CREATE INDEX assignment_staff ON assignment(staff,active,starts)",
+        f"""CREATE TABLE ticket_event(id {PK},ticket INTEGER NOT NULL REFERENCES ticket,actor INTEGER,state TEXT NOT NULL,created BIGINT NOT NULL)""",
+        "CREATE INDEX ticket_event_ticket ON ticket_event(ticket)",
+        f"""CREATE TABLE unavailability(id {PK},staff INTEGER NOT NULL REFERENCES account,starts BIGINT NOT NULL,
+ ends BIGINT NOT NULL,CHECK(starts<ends))""",
+        "CREATE INDEX unavailability_staff ON unavailability(staff,starts)",
+        lambda conn, pg: pg and conn.execute('ALTER TABLE invite ALTER COLUMN expires TYPE BIGINT'),
+        lambda conn, pg: backfill_schedule(conn),
     ]),
 ]
 
 LATEST = MIGRATIONS[-1][0]
+
+
+def backfill_schedule(conn):
+    """Pedidos agendados pela versão de homologação: duração padrão de 60 minutos no horário de Brasília."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    zone = ZoneInfo('America/Sao_Paulo')
+    now = int(time.time())
+    rows = conn.execute("SELECT id,staff,slot,state FROM ticket").fetchall()
+    for tid, staff, slot, state in rows:
+        conn.execute('UPDATE ticket SET created_at=? WHERE id=? AND created_at IS NULL', (now, tid))
+        conn.execute('INSERT INTO ticket_event(ticket,actor,state,created) VALUES(?,NULL,?,?)', (tid, state, now))
+        if staff and slot:
+            start = int(datetime.strptime(slot, '%Y-%m-%d %H:%M').replace(tzinfo=zone).timestamp())
+            conn.execute('UPDATE ticket SET starts=?,ends=?,duration=60 WHERE id=?', (start, start + 3600, tid))
+            conn.execute('INSERT INTO assignment(ticket,staff,starts,ends,active) VALUES(?,?,?,?,?)',
+                         (tid, staff, start, start + 3600, 1 if state == 'Agendado' else 0))
 
 
 def render(sql, pg):
@@ -78,7 +111,7 @@ def is_pg(conn):
 def ensure_table(conn, pg):
     if pg:
         conn.execute('CREATE SCHEMA IF NOT EXISTS rafah_portal')
-    conn.execute('CREATE TABLE IF NOT EXISTS schema_version(version INTEGER PRIMARY KEY,name TEXT NOT NULL,applied INTEGER NOT NULL)')
+    conn.execute('CREATE TABLE IF NOT EXISTS schema_version(version INTEGER PRIMARY KEY,name TEXT NOT NULL,applied BIGINT NOT NULL)')
 
 
 def current(conn):
@@ -102,7 +135,10 @@ def upgrade(conn, target=None, log=print):
         if version <= applied or (target and version > target):
             continue
         for sql in statements:
-            conn.execute(render(sql, pg))
+            if callable(sql):
+                sql(conn, pg)
+            else:
+                conn.execute(render(sql, pg))
         conn.execute('INSERT INTO schema_version(version,name,applied) VALUES(?,?,?)',
                      (version, name, int(time.time())))
         log(f'Migração {version} aplicada: {name}')
