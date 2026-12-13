@@ -41,6 +41,22 @@ MIGRATIONS = [
         f"""CREATE TABLE delivery(id {PK},message INTEGER NOT NULL REFERENCES message,at INTEGER NOT NULL,
  backend TEXT NOT NULL,result TEXT NOT NULL,detail TEXT)""",
     ]),
+    (3, 'estrutura institucional, contratos e importação', [
+        f"""CREATE TABLE unit(id {PK},org INTEGER NOT NULL REFERENCES org,kind TEXT NOT NULL
+ CHECK(kind IN ('Unidade','Setor','Grupo','Programa')),name TEXT NOT NULL,active INTEGER NOT NULL DEFAULT 1)""",
+        "CREATE UNIQUE INDEX unit_name ON unit(org,kind,lower(name))",
+        f"""CREATE TABLE contract(id {PK},org INTEGER NOT NULL REFERENCES org,code TEXT NOT NULL,starts TEXT NOT NULL,
+ ends TEXT NOT NULL,responsible TEXT,active INTEGER NOT NULL DEFAULT 1,created INTEGER NOT NULL,CHECK(starts<=ends))""",
+        "CREATE UNIQUE INDEX contract_code ON contract(org,code)",
+        """CREATE TABLE contract_service(contract INTEGER NOT NULL REFERENCES contract,service TEXT NOT NULL,
+ quota INTEGER CHECK(quota IS NULL OR quota>0),PRIMARY KEY(contract,service))""",
+        "ALTER TABLE account ADD COLUMN unit INTEGER REFERENCES unit",
+        "ALTER TABLE invite ADD COLUMN unit INTEGER REFERENCES unit",
+        "ALTER TABLE account ADD COLUMN title TEXT",
+        "ALTER TABLE invite ADD COLUMN title TEXT",
+        f"""CREATE TABLE import_batch(id {PK},token TEXT NOT NULL UNIQUE,org INTEGER NOT NULL REFERENCES org,
+ creator INTEGER NOT NULL REFERENCES account,created INTEGER NOT NULL,rows TEXT NOT NULL)""",
+    ]),
 ]
 
 LATEST = MIGRATIONS[-1][0]

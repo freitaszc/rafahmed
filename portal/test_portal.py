@@ -30,7 +30,8 @@ class Flow(unittest.TestCase):
                 post(admin,'instituicao',name=name,kind=kind)
             def invite(c,role,org,name):
                 email=name+'@example.org'
-                html=post(c,'convidar',200,email=email,org=org,role=role)
+                extra=dict(title='Medicina',confirmado='1') if role=='staff' else {}  # confirmação exigida para profissionais
+                html=post(c,'convidar',200,email=email,org=org,role=role,**extra)
                 code=re.search('<code>(.*?)</code>',html)[1]
                 client=app.test_client()
                 client.get('/ativar')

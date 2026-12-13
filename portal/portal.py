@@ -12,10 +12,10 @@ from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 if __package__:
-    from . import directory, migrations, security, notify
+    from . import directory, migrations, security, notify, imports
     from .config import check_app
 else:
-    import directory, migrations, security, notify
+    import directory, migrations, security, notify, imports
     from config import check_app
 
 log=logging.getLogger('rafah_portal')
@@ -24,6 +24,11 @@ PERSONAL = ('Clínica geral','Psicologia','Psiquiatria','Orientação')
 GROUP = ('Campanha','Treinamento','Palestra','Relatório institucional','Apoio à NR-1')
 ROLES = {'admin':'Administração RAFAHMED', 'manager':'Gestão institucional', 'staff':'Profissional', 'member':'Participante'}
 PRIVILEGED = ('admin','staff')
+KINDS = ('Empresa','Igreja')
+UNIT_KINDS = {'Empresa':('Unidade','Setor','Grupo'),'Igreja':('Programa','Unidade')}
+CHURCH_PROGRAMS = ('Comunhão','Servir','PastoreAR')
+PROGRAM_TEXT = {'Comunhão':'membros e famílias','Servir':'voluntários e lideranças','PastoreAR':'pastores e famílias pastorais'}
+STAFF_TITLES = ('Medicina','Psicologia','Psiquiatria','Enfermagem','Outra profissão de saúde')
 PUBLIC = ('login','activate','static','verify','recover','reset_password')
 SMALL_BODY = 32*1024
 
@@ -51,6 +56,52 @@ def audit(event,org,target,actor=None):
 
 def client_ip():
     return request.remote_addr or 'desconhecido'
+
+def scoped_org(org_id):
+    """Instituição que o usuário pode acessar. Gestor só a própria, validado no servidor em toda rota."""
+    u=g.user
+    if u['role']=='admin' or (u['role']=='manager' and org_id==u['org']):
+        o=one('SELECT * FROM org WHERE id=?',org_id)
+        if o:
+            return o
+        abort(404)
+    abort(403)
+
+def valid_unit(org_id,unit_id):
+    if not unit_id:
+        return None
+    if not one('SELECT id FROM unit WHERE id=? AND org=? AND active=1',unit_id,org_id):
+        abort(400)
+    return unit_id
+
+def active_contracts(org_id,day=None):
+    day=day or datetime.now(ZoneInfo('America/Sao_Paulo')).strftime('%Y-%m-%d')
+    return db().execute('SELECT * FROM contract WHERE org=? AND active=1 AND starts<=? AND ends>=? ORDER BY ends',
+                        (org_id,day,day)).fetchall()
+
+def check_contract(org_id,service):
+    """Se a instituição tem contrato cadastrado, o serviço precisa estar contratado e dentro do limite."""
+    if not one('SELECT 1 FROM contract WHERE org=? AND active=1',org_id):
+        return
+    for c in active_contracts(org_id):
+        row=one('SELECT quota FROM contract_service WHERE contract=? AND service=?',c['id'],service)
+        if not row:
+            continue
+        if row['quota']:
+            end=(datetime.strptime(c['ends'],'%Y-%m-%d')+timedelta(days=1)).strftime('%Y-%m-%d')
+            used=one("SELECT count(*) FROM ticket WHERE org=? AND service=? AND state<>'Cancelado' AND created>=? AND created<?",
+                     org_id,service,c['starts'],end)[0]
+            if used>=row['quota']:
+                abort(409,'Limite do contrato atingido para este serviço. Fale com a RAFAHMED.')
+        return
+    abort(400,'Serviço não previsto no contrato vigente da instituição.')
+
+def create_invite(app,email,org,role,unit=None,title=None):
+    code=secrets.token_urlsafe(24)
+    db().execute('DELETE FROM invite WHERE email=? AND (org=? OR (org IS NULL AND ? IS NULL)) AND role=?',(email,org,org,role))
+    db().execute('INSERT INTO invite(hash,email,org,role,creator,version,expires,unit,title) VALUES(?,?,?,?,?,?,?,?,?)',
+                 (digest(code),email,org,role,g.user['id'],g.user['version'],now()+app.config['INVITE_TTL'],unit,title))
+    return code
 
 def create_app(config=None):
     app=Flask(__name__)
@@ -337,8 +388,8 @@ def create_app(config=None):
             password=required('password',256)
             if not t or len(password)<12 or t['email']!=required('email',160).lower() or one('SELECT id FROM account WHERE email=?',t['email']):
                 abort(400)
-            uid=db().execute('INSERT INTO account(name,email,password,org,role) VALUES(?,?,?,?,?) RETURNING id',
-                (required('name'),t['email'],generate_password_hash(password),t['org'],t['role'])).fetchone()[0]
+            uid=db().execute('INSERT INTO account(name,email,password,org,role,unit,title) VALUES(?,?,?,?,?,?,?) RETURNING id',
+                (required('name'),t['email'],generate_password_hash(password),t['org'],t['role'],t['unit'],t['title'])).fetchone()[0]
             db().execute('DELETE FROM invite WHERE email=?',(t['email'],))
             db().execute("INSERT INTO history(actor,event,org,target) VALUES(?,'Ativação',?,?)",(uid,t['org'],uid))
             db().commit()
@@ -364,6 +415,12 @@ def create_app(config=None):
                 JOIN account a ON h.actor=a.id JOIN account b ON h.target=b.id
                 WHERE (? OR (h.org=? AND b.role='member')) AND (? IS NULL OR h.org=?) ORDER BY h.id DESC LIMIT 30""",
                 (role=='admin',u['org'],scope,scope)).fetchall()
+        invites=[]
+        if role in ('admin','manager'):
+            invites=db().execute('''SELECT i.hash,i.email,i.role,i.expires,o.name institution FROM invite i LEFT JOIN org o ON o.id=i.org
+                WHERE i.expires>? AND (? OR (i.org=? AND i.role='member')) ORDER BY i.expires LIMIT 100''',
+                (now(),role=='admin',u['org'])).fetchall()
+        units=db().execute('SELECT id,kind,name FROM unit WHERE org=? AND active=1 ORDER BY kind,name',(u['org'],)).fetchall() if role=='manager' else []
         if role=='admin':
             links=db().execute('''SELECT o.id,o.name,o.kind,l.company FROM org o
                  LEFT JOIN directory_link l ON l.org=o.id ORDER BY o.name''').fetchall()
@@ -374,7 +431,126 @@ def create_app(config=None):
                   JOIN account a ON t.owner=a.id JOIN org o ON o.id=t.org LEFT JOIN account s ON t.staff=s.id WHERE """
                   +where+' ORDER BY t.id DESC',args).fetchall()
         return render_template('portal.html',mode='home',links=links,roles=ROLES,orgs=orgs,people=people,staff=staff,tickets=tickets,
-                               events=events,services=GROUP if role=='manager' else PERSONAL,q=q)
+                               events=events,services=GROUP if role=='manager' else PERSONAL,q=q,invites=invites,units=units,
+                               titles=STAFF_TITLES,now=now())
+
+    @app.get('/instituicao/<int:oid>')
+    def org_page(oid):
+        o=scoped_org(oid)
+        units=db().execute('SELECT u.*,(SELECT count(*) FROM account a WHERE a.unit=u.id AND a.active=1) people FROM unit u WHERE org=? ORDER BY kind,name',(oid,)).fetchall()
+        contracts=db().execute('SELECT * FROM contract WHERE org=? ORDER BY starts DESC',(oid,)).fetchall()
+        services={c['id']:db().execute('SELECT * FROM contract_service WHERE contract=? ORDER BY service',(c['id'],)).fetchall() for c in contracts}
+        return render_template('org.html',org=o,units=units,contracts=contracts,services=services,
+                               unit_kinds=UNIT_KINDS[o['kind']],programs=CHURCH_PROGRAMS,program_text=PROGRAM_TEXT,
+                               all_services=PERSONAL+GROUP,roles=ROLES)
+
+    @app.post('/instituicao/<int:oid>/unidade')
+    def add_unit(oid):
+        o=scoped_org(oid)
+        kind=required('kind',20)
+        name=required('name')
+        if kind not in UNIT_KINDS[o['kind']] or (kind=='Programa' and name not in CHURCH_PROGRAMS):
+            abort(400,'Tipo não permitido. Igrejas usam somente os programas Comunhão, Servir e PastoreAR.')
+        try:
+            db().execute('INSERT INTO unit(org,kind,name) VALUES(?,?,?)',(oid,kind,name))
+        except errors:
+            abort(409,'Já existe um cadastro com esse nome.')
+        audit('Estrutura atualizada',oid,None)
+        db().commit()
+        flash('Cadastro salvo.')
+        return redirect(url_for('org_page',oid=oid))
+
+    @app.post('/instituicao/<int:oid>/contrato')
+    def add_contract(oid):
+        if g.user['role']!='admin':
+            abort(403)
+        scoped_org(oid)
+        try:
+            starts=datetime.strptime(required('starts',10),'%Y-%m-%d').strftime('%Y-%m-%d')
+            ends=datetime.strptime(required('ends',10),'%Y-%m-%d').strftime('%Y-%m-%d')
+        except ValueError:
+            abort(400,'Datas inválidas.')
+        if ends<starts:
+            abort(400,'A vigência termina antes de começar.')
+        chosen=[x for x in request.form.getlist('service') if x in PERSONAL+GROUP]
+        if not chosen:
+            abort(400,'Escolha ao menos um serviço contratado.')
+        try:
+            cid=db().execute('INSERT INTO contract(org,code,starts,ends,responsible,created) VALUES(?,?,?,?,?,?) RETURNING id',
+                (oid,required('code',40),starts,ends,request.form.get('responsible','').strip()[:100] or None,now())).fetchone()[0]
+        except errors:
+            abort(409,'Código de contrato já cadastrado para esta instituição.')
+        for service in chosen:
+            quota=request.form.get('quota_'+service,type=int)
+            db().execute('INSERT INTO contract_service(contract,service,quota) VALUES(?,?,?)',(cid,service,quota if quota and quota>0 else None))
+        audit('Contrato cadastrado',oid,None)
+        db().commit()
+        flash('Contrato salvo.')
+        return redirect(url_for('org_page',oid=oid))
+
+    @app.post('/instituicao/<int:oid>/contrato/<int:cid>/encerrar')
+    def end_contract(oid,cid):
+        if g.user['role']!='admin':
+            abort(403)
+        scoped_org(oid)
+        if not db().execute('UPDATE contract SET active=0 WHERE id=? AND org=?',(cid,oid)).rowcount:
+            abort(404)
+        audit('Contrato encerrado',oid,None)
+        db().commit()
+        flash('Contrato encerrado.')
+        return redirect(url_for('org_page',oid=oid))
+
+    def import_scope():
+        if g.user['role']=='manager':
+            return scoped_org(g.user['org'])
+        if g.user['role']=='admin':
+            return scoped_org(request.values.get('org',type=int))
+        abort(403)
+
+    @app.route('/importar',methods=['GET','POST'])
+    def import_people():
+        o=import_scope()
+        if request.method=='GET':
+            return render_template('import.html',org=o,stage='form')
+        f=request.files.get('file')
+        if not f or not f.filename:
+            abort(400,'Escolha um arquivo CSV ou XLSX.')
+        try:
+            rows=imports.read_table(f.filename,f.read(imports.MAX_ROWS*400))
+            units={imports._norm(r['name']):(r['id'],r['name']) for r in
+                   db().execute('SELECT id,name FROM unit WHERE org=? AND active=1',(o['id'],)).fetchall()}
+            existing={r[0] for r in db().execute('SELECT email FROM account').fetchall()}
+            pending={r[0] for r in db().execute('SELECT email FROM invite WHERE expires>?',(now(),)).fetchall()}
+            items=imports.parse(rows,units,existing,pending)
+        except imports.ImportError_ as exc:
+            flash(str(exc))
+            return render_template('import.html',org=o,stage='form'),400
+        import json
+        token=secrets.token_urlsafe(16)
+        db().execute('DELETE FROM import_batch WHERE created<?',(now()-3600,))
+        db().execute('INSERT INTO import_batch(token,org,creator,created,rows) VALUES(?,?,?,?,?)',
+                     (token,o['id'],g.user['id'],now(),json.dumps([dict(email=i['email'],unit=i['unit']) for i in items if i['status']=='ok'])))
+        db().commit()
+        return render_template('import.html',org=o,stage='preview',items=items,token=token,
+                               valid=sum(i['status']=='ok' for i in items))
+
+    @app.post('/importar/confirmar')
+    def import_confirm():
+        o=import_scope()
+        import json
+        b=one('SELECT * FROM import_batch WHERE token=? AND creator=? AND org=? AND created>?',
+              required('token',40),g.user['id'],o['id'],now()-3600)
+        if not b:
+            abort(400,'Prévia vencida. Envie o arquivo novamente.')
+        codes=[]
+        for item in json.loads(b['rows']):
+            if one('SELECT 1 FROM account WHERE email=?',item['email']) or one('SELECT 1 FROM invite WHERE email=? AND expires>?',item['email'],now()):
+                continue
+            codes.append((item['email'],create_invite(app,item['email'],o['id'],'member',valid_unit(o['id'],item['unit']))))
+        db().execute('DELETE FROM import_batch WHERE id=?',(b['id'],))
+        audit(f'Importação: {len(codes)} convites',o['id'],None)
+        db().commit()
+        return render_template('import.html',org=o,stage='codes',codes=codes,activate=link('activate'))
 
     @app.post('/<action>')
     def change(action):
@@ -384,26 +560,40 @@ def create_app(config=None):
             kind=required('kind')
             if kind not in ('Empresa','Igreja'):
                 abort(400)
-            if not db().execute('INSERT INTO org(name,kind) VALUES(?,?) ON CONFLICT DO NOTHING',(required('name'),kind)).rowcount:
+            row=db().execute('INSERT INTO org(name,kind) VALUES(?,?) ON CONFLICT DO NOTHING RETURNING id',(required('name'),kind)).fetchone()
+            if not row:
                 abort(409)
+            if kind=='Igreja':
+                for name in CHURCH_PROGRAMS:
+                    db().execute("INSERT INTO unit(org,kind,name) VALUES(?,'Programa',?)",(row[0],name))
+            audit('Instituição cadastrada',row[0],None)
         elif action=='convidar' and role in ('manager','admin'):
             target='member' if role=='manager' else required('role')
             if target not in ('manager','member','staff'):
                 abort(403)
             org=u['org'] if role=='manager' else request.form.get('org',type=int)
+            title=None
             if target=='staff':
                 org=None
+                title=required('title')
+                if title not in STAFF_TITLES or request.form.get('confirmado')!='1':
+                    abort(400,'Profissionais só podem ser convidados após a equipe confirmar identidade, função e registro profissional.')
             elif not one('SELECT id FROM org WHERE id=?',org):
                 abort(400)
+            unit=valid_unit(org,request.form.get('unit',type=int)) if org else None
             email=required('email',160).lower()
-            if '@' not in email or one('SELECT id FROM account WHERE email=?',email):
-                abort(400)
-            code=secrets.token_urlsafe(24)
-            db().execute('DELETE FROM invite WHERE email=? AND (org=? OR (org IS NULL AND ? IS NULL)) AND role=?',(email,org,org,target))
-            db().execute('INSERT INTO invite VALUES(?,?,?,?,?,?,?)',(digest(code),email,org,target,u['id'],u['version'],now()+app.config['INVITE_TTL']))
+            if not imports.EMAIL.match(email) or one('SELECT id FROM account WHERE email=?',email):
+                abort(400,'E-mail inválido ou já cadastrado.')
+            code=create_invite(app,email,org,target,unit,title)
             audit('Convite gerado',org,None)
             db().commit()
-            return render_template('portal.html',mode='code',code=code)
+            return render_template('portal.html',mode='code',code=code,activate=link('activate'))
+        elif action=='cancelar-convite' and role in ('manager','admin'):
+            t=one('SELECT * FROM invite WHERE hash=?',required('invite',80))
+            if not t or (role=='manager' and (t['org']!=u['org'] or t['role']!='member')):
+                abort(403)
+            db().execute('DELETE FROM invite WHERE hash=?',(t['hash'],))
+            audit('Convite cancelado',t['org'],None)
         elif action=='situacao' and role in ('admin','manager'):
             a=one('SELECT * FROM account WHERE id=?',required('id'))
             if not a or a['role']=='admin' or (role=='manager' and (u['org']!=a['org'] or a['role']!='member')):
@@ -424,6 +614,7 @@ def create_app(config=None):
             service=required('service')
             if service not in (GROUP if role=='manager' else PERSONAL):
                 abort(400)
+            check_contract(u['org'],service)
             tid=db().execute('INSERT INTO ticket(owner,org,kind,service) VALUES(?,?,?,?) RETURNING id',
                 (u['id'],u['org'],'institution' if role=='manager' else 'individual',service)).fetchone()[0]
             db().execute('INSERT INTO outbox(ticket) VALUES(?)',(tid,))
@@ -456,6 +647,8 @@ def create_app(config=None):
     @app.errorhandler(403)
     @app.errorhandler(409)
     @app.errorhandler(413)
+    @app.errorhandler(404)
     def invalid(error):
-        return render_template('portal.html',mode='error',status=error.code),error.code
+        detail=error.description if error.description!=type(error).description else None
+        return render_template('portal.html',mode='error',status=error.code,detail=detail),error.code
     return app
