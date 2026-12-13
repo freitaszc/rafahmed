@@ -209,7 +209,9 @@
         {% if config.get('INSTITUTIONAL_PORTAL') %}
         <div class="text-center mt-6">
           <a class="font-semibold underline" href="/portal/">Portal de empresas e igrejas</a>
+          {% if config.get('INSTITUTIONAL_PORTAL_MODE') != 'production' %}
           <p class="text-sm">Ambiente de homologação para dados fictícios</p>
+          {% endif %}
         </div>
         {% endif %}
 

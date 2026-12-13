@@ -3785,9 +3785,13 @@ def confirm_pix():
 # ------------------------------------------------------------------------------
 # Entry point
 # ------------------------------------------------------------------------------
-if os.environ.get('RAFAH_PORTAL_STAGE') == '1':
-    from portal.integration import mount
-    mount(app)
+if os.environ.get('RAFAH_PORTAL_STAGE') == '1' or os.environ.get('RAFAH_PORTAL_MODE'):
+    # Portal institucional opcional em /portal. Uma falha do portal nunca impede o site e o /login clínico.
+    try:
+        from portal.integration import safe_mount
+        safe_mount(app)
+    except Exception as exc:
+        app.logger.error('Portal institucional não carregado: %s', exc.__class__.__name__)
 
 if __name__ == '__main__':
     app.run(debug=os.getenv("FLASK_DEBUG", "0") == "1")

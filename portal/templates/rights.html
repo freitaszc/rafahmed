@@ -1,0 +1,14 @@
+{% extends '_layout.html' %}{% block content %}{% import '_macros.html' as m with context %}
+<h1>Direitos do titular de dados</h1>
+{% if stage=='form' %}<div class="grid"><section><h2>Nova solicitação</h2><p>Use este canal para exercer seus direitos previstos na LGPD. A análise é feita por uma pessoa da equipe RAFAHMED. Não inclua informações de saúde, diagnósticos ou respostas de questionários.</p>
+<form method="post">{{m.token()}}<label>Tipo de solicitação<select name="kind" required><option value="">Selecione</option>{% for k in kinds %}<option>{{k}}</option>{% endfor %}</select></label>
+<label>E-mail para resposta (opcional)<input type="email" name="contact" maxlength="160"></label>
+<label>Descrição breve (opcional, até 1000 caracteres)<textarea name="detail" maxlength="1000" rows="4" style="width:100%"></textarea></label>
+<button class="primary">Registrar solicitação</button></form>
+<small>Você receberá um protocolo mostrado uma única vez. Sem protocolo, também é possível solicitar pelo contato público da RAFAHMED, (31) 98746-7163, com verificação de identidade pela equipe. A revogação de consentimento não afeta registros mantidos por obrigação legal ou outro fundamento independente.</small></section>
+<section><h2>Consultar andamento</h2><form method="post" action="{{ request.script_root }}/direitos/consulta">{{m.token()}}<label>Protocolo<input name="code" maxlength="80" required autocomplete="off"></label><button>Consultar</button></form><small>A consulta mostra somente a situação. Nenhum dado pessoal é exibido nesta página.</small></section></div>
+{% elif stage=='code' %}<section class="entry"><h2>Solicitação registrada</h2><p>Guarde este protocolo agora. Ele não será mostrado novamente e a RAFAHMED não consegue recuperá-lo.</p><p><code>{{code}}</code></p><a href="{{ request.script_root }}/direitos">Voltar</a></section>
+{% elif stage=='status' %}<section class="entry">{% if found %}<h2>Situação: {{found.state}}</h2><small>Registrada em {{found.created|brt}} · atualizada em {{found.updated|brt}}</small>{% else %}<h2>Protocolo não encontrado</h2><p>Confira o código ou use o contato público.</p>{% endif %}<br><a href="{{ request.script_root }}/direitos">Voltar</a></section>
+{% else %}<p><a href="{{ request.script_root }}/">Voltar ao painel</a></p><section><h2>Solicitações recebidas</h2>{% for r in items %}<article><b>{{r.kind}}</b> · {{r.state}}<small>{{r.created|brt}}{% if r.contact %} · {{r.contact}}{% endif %}{% if r.account %} · conta interna {{r.account}}{% endif %}</small>{% if r.detail %}<p>{{r.detail}}</p>{% endif %}
+<form method="post" class="row">{{m.token()}}<input type="hidden" name="id" value="{{r.id}}"><select name="state" aria-label="Nova situação">{% for s in states %}<option {% if s==r.state %}selected{% endif %}>{{s}}</option>{% endfor %}</select><button>Atualizar</button></form></article>{% else %}Nenhuma solicitação.{% endfor %}</section>{% endif %}
+{% endblock %}
