@@ -11,4 +11,4 @@ article,details{border-top:1px solid #e5ecf3;padding:14px 0}summary{cursor:point
 <header><b><em>RAFAH</em>MED</b>Portal institucional{% if g.user %}<div class="row"><form action="{{ request.script_root }}/sessoes" method="post">{{m.token()}}<button>Encerrar todas as sessões</button></form><form action="{{ request.script_root }}/sair" method="post">{{m.token()}}<button>Sair</button></form></div>{% endif %}</header>
 <main>{% if config.PORTAL_MODE!='production' %}<div class="notice">Homologação privada. Use somente dados fictícios. Nenhuma mensagem real é enviada.</div>{% endif %}
 {% for msg in get_flashed_messages() %}<p role="status">{{msg}}</p>{% endfor %}
-{% block content %}{% endblock %}</main></html>
+{% block content %}{% endblock %}</main><footer style="padding:18px max(5vw,(100vw - 1140px)/2);font-size:14px"><a href="{{ request.script_root }}/direitos">Direitos do titular de dados</a> · RAFAHMED presta serviços de saúde ocupacional e cuidado em saúde mental; não é operadora de plano de saúde.</footer></html>

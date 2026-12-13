@@ -1,0 +1,10 @@
+{% extends '_layout.html' %}{% block content %}{% import '_macros.html' as m with context %}
+<small>Indicadores agregados</small><h1>{{org.name}}</h1>
+<p><a href="{{ request.script_root }}/">Voltar ao painel</a> · <a href="{{ request.script_root }}/painel.csv?mes={{d.month}}{% if g.user.role=='admin' %}&org={{org.id}}{% endif %}">Exportar planilha (CSV)</a></p>
+<form method="get" class="row">{% if g.user.role=='admin' %}<input type="hidden" name="org" value="{{org.id}}">{% endif %}<label>Mês de referência<input type="month" name="mes" value="{{d.month}}"></label><button>Atualizar</button></form>
+<div class="grid"><div><section><h2>Participantes ativos</h2><p>Total: <b>{{d.total if d.total is not none else 'dados insuficientes'}}</b></p>
+<table><thead><tr><th>Unidade, setor ou programa</th><th>Pessoas</th></tr></thead><tbody>{% for k,v in d.participants.items() %}<tr><td>{{k}}</td><td>{{v if v is not none else 'dados insuficientes'}}</td></tr>{% endfor %}</tbody></table></section></div>
+<div><section><h2>Pedidos institucionais no mês</h2><table><tbody>{% for k,v in d.institutional.items() %}<tr><td>{{k}}</td><td>{{v}}</td></tr>{% endfor %}</tbody></table></section>
+<section><h2>Atendimentos individuais no mês</h2><p><b>{{d.personal if d.personal is not none else 'dados insuficientes'}}</b></p><small>Total sem divisão por pessoa, unidade ou especialidade.</small></section></div></div>
+<section><h2>Metodologia</h2><p>Contagens de registros operacionais do portal. Grupos com menos de {{d.minimum}} pessoas aparecem como dados insuficientes e, quando só um grupo é ocultado, o menor grupo seguinte também é ocultado para impedir dedução pela diferença entre totais. Nenhuma resposta, diagnóstico ou consulta individual é exibida. Resultados da pesquisa de ambiente de trabalho ainda não estão disponíveis.</p></section>
+{% endblock %}

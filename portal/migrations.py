@@ -73,6 +73,10 @@ MIGRATIONS = [
         lambda conn, pg: pg and conn.execute('ALTER TABLE invite ALTER COLUMN expires TYPE BIGINT'),
         lambda conn, pg: backfill_schedule(conn),
     ]),
+    (5, 'direitos do titular', [
+        f"""CREATE TABLE rights_request(id {PK},hash TEXT NOT NULL UNIQUE,kind TEXT NOT NULL,contact TEXT,detail TEXT,
+ account INTEGER REFERENCES account,state TEXT NOT NULL DEFAULT 'Recebido',created BIGINT NOT NULL,updated BIGINT NOT NULL)""",
+    ]),
 ]
 
 LATEST = MIGRATIONS[-1][0]

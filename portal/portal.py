@@ -33,7 +33,11 @@ OPEN_STATES = ('Recebido','Em análise','Agendado')
 DURATIONS = (30,45,60,90,120,180,240,480)
 ZONE = ZoneInfo('America/Sao_Paulo')
 STAFF_TITLES = ('Medicina','Psicologia','Psiquiatria','Enfermagem','Outra profissão de saúde')
-PUBLIC = ('login','activate','static','verify','recover','reset_password')
+PUBLIC = ('login','activate','static','verify','recover','reset_password','rights','rights_status')
+RIGHTS = ('Confirmação e acesso aos dados','Correção de dados','Anonimização, bloqueio ou eliminação','Portabilidade',
+          'Informação sobre compartilhamento','Revogação do consentimento','Revisão ou oposição a tratamento')
+RIGHTS_STATES = ('Recebido','Em análise','Respondido','Encerrado')
+MIN_GROUP = 5
 SMALL_BODY = 32*1024
 
 def db():
@@ -179,6 +183,23 @@ def notify_owner(app,t):
     notify.enqueue(db(),'andamento',f"andamento:{t['id']}:{n}",owner['email'],f"RAFAHMED: pedido {protocol(t['id'])} atualizado",
                    f"Seu pedido {protocol(t['id'])} foi atualizado. Acompanhe em: {app.link('ticket_page',tid=t['id'])}")
 
+def suppress(counts,minimum=MIN_GROUP):
+    """Supressão de grupos pequenos: células entre 1 e minimum-1 viram None. Se só uma célula for suprimida,
+    a menor célula restante também é (supressão complementar), para que o total não revele o valor por diferença."""
+    out=dict(counts)
+    small=[k for k,v in out.items() if 0<v<minimum]
+    for k in small:
+        out[k]=None
+    if len(small)==1:
+        rest=sorted((v,k) for k,v in out.items() if v)
+        if rest:
+            out[rest[0][1]]=None
+    return out
+
+def safe_cell(value):
+    text='' if value is None else str(value)
+    return "'"+text if text[:1] in ('=','+','-','@','\t','\r') else text
+
 def create_invite(app,email,org,role,unit=None,title=None):
     code=secrets.token_urlsafe(24)
     db().execute('DELETE FROM invite WHERE email=? AND (org=? OR (org IS NULL AND ? IS NULL)) AND role=?',(email,org,org,role))
@@ -201,6 +222,8 @@ def create_app(config=None):
     app.debug=False
     if not app.secret_key or len(app.secret_key)<32:
         raise RuntimeError('Configure PORTAL_SECRET independente com pelo menos 32 caracteres.')
+    if env.get('PORTAL_SURVEY_ENABLED')=='1' or app.config.get('SURVEY_ENABLED'):
+        raise RuntimeError('Pesquisa de ambiente de trabalho indisponível: instrumento e manual de cálculo aprovados pendentes (bloco 08).')
     production=app.config['PORTAL_MODE']=='production'
     if production:
         problems=check_app(app)
@@ -740,6 +763,120 @@ def create_app(config=None):
         staff=db().execute("SELECT id,name FROM account WHERE role='staff' ORDER BY name").fetchall() if u['role']=='admin' else []
         return render_template('agenda.html',items=items,blocks=blocks,durations=DURATIONS,staff=staff,who=who)
 
+    @app.route('/direitos',methods=['GET','POST'])
+    def rights():
+        """Canal público do titular: protocolo de alta entropia mostrado uma vez; só o resumo é guardado.
+        Nenhum dado pessoal ou resposta é devolvido nesta página."""
+        if request.method=='POST':
+            limit=security.Limiter(db(),now())
+            key='rights:'+digest(client_ip())
+            if limit.blocked(key,5,3600):
+                abort(429)
+            kind=required('kind',80)
+            if kind not in RIGHTS:
+                abort(400,'Escolha o tipo de solicitação.')
+            contact=request.form.get('contact','').strip().lower()[:160]
+            if contact and not imports.EMAIL.match(contact):
+                abort(400,'E-mail de contato inválido.')
+            detail=request.form.get('detail','').strip()[:1000] or None
+            limit.fail(key)
+            code='DT-'+secrets.token_urlsafe(24)
+            rid=db().execute('INSERT INTO rights_request(hash,kind,contact,detail,account,created,updated) VALUES(?,?,?,?,?,?,?) RETURNING id',
+                             (digest(code),kind,contact or None,detail,g.user['id'] if g.user else None,now(),now())).fetchone()[0]
+            notify.enqueue(db(),'direitos',f'direitos:{rid}',app.config['NOTIFY_TO'],'RAFAHMED: nova solicitação de titular',
+                           'Nova solicitação de direitos do titular para análise. Acesse com sua conta: '+link('rights_admin'))
+            audit('Solicitação de titular',None,None,actor=g.user['id'] if g.user else 0)
+            db().commit()
+            return render_template('rights.html',stage='code',code=code)
+        return render_template('rights.html',stage='form',kinds=RIGHTS)
+
+    @app.post('/direitos/consulta')
+    def rights_status():
+        limit=security.Limiter(db(),now())
+        key='rightsq:'+digest(client_ip())
+        if limit.blocked(key,20,3600):
+            abort(429)
+        limit.fail(key)
+        r=one('SELECT state,created,updated FROM rights_request WHERE hash=?',digest(request.form.get('code','').strip()[:80]))
+        db().commit()
+        return render_template('rights.html',stage='status',found=r)
+
+    @app.route('/direitos/painel',methods=['GET','POST'])
+    def rights_admin():
+        if g.user['role']!='admin':
+            abort(403)
+        if request.method=='POST':
+            state=required('state',20)
+            if state not in RIGHTS_STATES:
+                abort(400)
+            if not db().execute('UPDATE rights_request SET state=?,updated=? WHERE id=?',(state,now(),request.form.get('id',type=int))).rowcount:
+                abort(404)
+            audit('Solicitação de titular: '+state,None,None)
+            db().commit()
+            flash('Situação atualizada.')
+            return redirect(url_for('rights_admin'))
+        items=db().execute('SELECT id,kind,contact,detail,account,state,created,updated FROM rights_request ORDER BY id DESC LIMIT 200').fetchall()
+        return render_template('rights.html',stage='admin',items=items,states=RIGHTS_STATES)
+
+    def panel_data(o,month):
+        """Indicadores agregados da instituição. Nunca separa consultas individuais por unidade ou serviço."""
+        units=db().execute("""SELECT u.kind,u.name,(SELECT count(*) FROM account a WHERE a.unit=u.id AND a.active=1 AND a.role='member') n
+                              FROM unit u WHERE u.org=? AND u.active=1 ORDER BY u.kind,u.name""",(o['id'],)).fetchall()
+        counts={f"{u['kind']}: {u['name']}":u['n'] for u in units}
+        counts['Sem unidade informada']=one("SELECT count(*) FROM account WHERE org=? AND role='member' AND active=1 AND unit IS NULL",o['id'])[0]
+        total=sum(counts.values())
+        start=f'{month}-01'
+        y,mo=map(int,month.split('-'))
+        end=f'{y+mo//12}-{mo%12+1:02d}-01'
+        inst=dict(db().execute("""SELECT state,count(*) FROM ticket WHERE org=? AND kind='institution' AND created>=? AND created<?
+                                  GROUP BY state""",(o['id'],start,end)).fetchall())
+        personal=one("""SELECT count(*) FROM ticket WHERE org=? AND kind='individual' AND state<>'Cancelado' AND created>=? AND created<?""",
+                      o['id'],start,end)[0]
+        return dict(participants=suppress(counts),total=total if total>=MIN_GROUP or total==0 else None,
+                    institutional={s:inst.get(s,0) for s in STATES},personal=personal if personal>=MIN_GROUP or personal==0 else None,
+                    month=month,minimum=MIN_GROUP)
+
+    def panel_scope():
+        if g.user['role']=='manager':
+            return scoped_org(g.user['org'])
+        if g.user['role']=='admin':
+            return scoped_org(request.args.get('org',type=int))
+        abort(403)
+
+    def panel_month():
+        month=request.args.get('mes') or datetime.now(ZONE).strftime('%Y-%m')
+        try:
+            datetime.strptime(month,'%Y-%m')
+        except ValueError:
+            abort(400,'Mês inválido.')
+        return month
+
+    @app.get('/painel')
+    def panel():
+        o=panel_scope()
+        return render_template('panel.html',org=o,d=panel_data(o,panel_month()))
+
+    @app.get('/painel.csv')
+    def panel_csv():
+        import csv,io
+        o=panel_scope()
+        d=panel_data(o,panel_month())
+        buf=io.StringIO()
+        w=csv.writer(buf,delimiter=';')
+        w.writerow(['Instituição',safe_cell(o['name']),'Mês',d['month']])
+        w.writerow(['Indicador','Categoria','Valor'])
+        for k,v in d['participants'].items():
+            w.writerow(['Participantes ativos',safe_cell(k),v if v is not None else f'menos de {MIN_GROUP}'])
+        w.writerow(['Participantes ativos','Total',d['total'] if d['total'] is not None else f'menos de {MIN_GROUP}'])
+        for k,v in d['institutional'].items():
+            w.writerow(['Pedidos institucionais',k,v])
+        w.writerow(['Atendimentos individuais no mês','Total',d['personal'] if d['personal'] is not None else f'menos de {MIN_GROUP}'])
+        w.writerow(['Critério',f'Grupos com menos de {MIN_GROUP} pessoas não são exibidos; supressão complementar aplicada.',''])
+        audit('Exportação agregada',o['id'],None)
+        db().commit()
+        return app.response_class('\ufeff'+buf.getvalue(),mimetype='text/csv',
+                                  headers={'Content-Disposition':'attachment; filename="indicadores.csv"'})
+
     @app.post('/<action>')
     def change(action):
         u=g.user
@@ -833,6 +970,7 @@ def create_app(config=None):
     @app.errorhandler(409)
     @app.errorhandler(413)
     @app.errorhandler(404)
+    @app.errorhandler(429)
     def invalid(error):
         detail=error.description if error.description!=type(error).description else None
         return render_template('portal.html',mode='error',status=error.code,detail=detail),error.code
