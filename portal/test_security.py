@@ -100,6 +100,22 @@ INSERT INTO account(name,email,password,role) VALUES('Adm','adm@example.org','ha
                 self.assertEqual(c.execute('SELECT count(*) FROM account').fetchone()[0], 1)
 
 
+    def test_backfill_legacy_schedule(self):
+        with tempfile.TemporaryDirectory() as folder:
+            app = create_app(dict(TESTING=True, SECRET_KEY='x' * 48, DATABASE=folder + '/v1.db'))
+            with app.connect() as c:
+                migrations.upgrade(c, target=1, log=lambda m: None)
+                c.execute("INSERT INTO org(name,kind) VALUES('Empresa fictícia','Empresa')")
+                c.execute("INSERT INTO account(name,email,password,role) VALUES('Prof','p@example.org','h','staff')")
+                c.execute("INSERT INTO account(name,email,password,role,org) VALUES('Part','m@example.org','h','member',1)")
+                c.execute("INSERT INTO ticket(owner,org,kind,service,state,staff,slot) VALUES(2,1,'individual','Psicologia','Agendado',1,'2099-10-03 10:00')")
+            with app.connect() as c:
+                self.assertEqual(migrations.upgrade(c, log=lambda m: None), migrations.LATEST)
+                row = c.execute('SELECT staff,starts,ends,active FROM assignment').fetchone()
+                self.assertEqual((row[0], row[2] - row[1], row[3]), (1, 3600, 1))
+                self.assertEqual(c.execute('SELECT state FROM ticket_event').fetchone()[0], 'Agendado')
+
+
 class Auth(PortalCase):
     def test_privileged_requires_totp(self):
         c = self.app.test_client()
