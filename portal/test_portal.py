@@ -73,3 +73,20 @@ class Flow(unittest.TestCase):
                 self.assertEqual(db.execute('SELECT count(*) FROM outbox').fetchone()[0],2)
                 self.assertFalse(db.execute('SELECT 1 FROM invite').fetchone())
                 self.assertFalse(db.execute('SELECT 1 FROM account WHERE password=?',(pwd,)).fetchone())
+            post(member,'pedido',400,service='Treinamento')
+            post(a,'pedido',400,service='Psicologia')
+            post(a,'pedido',service='Treinamento',org=2)
+            post(a,'pedido',service='Relatório institucional')
+            post(b,'pedido',service='Apoio à NR-1',org=1)
+            post(admin,'agendar',id=3,staff=6,slot='2099-10-04T09:00')
+            for client, expected in [(admin,{1,2,3,4,5}), (a,{2,3,4}), (b,{5}),
+                                     (member,{1}), (doctor,{1}), (other,{3})]:
+                page=view(client,'/?org=2')
+                self.assertEqual(set(map(int,re.findall(r'RM(\d+) ·',page))),expected)
+            self.assertIn('Treinamento',view(other))
+            self.assertNotIn('Carlos',view(other))
+            self.assertNotIn('CIPALAM',view(b))
+            self.assertNotIn('Igreja exemplo',view(a))
+            with (Store(path) if path.startswith("postgres") else sqlite3.connect(path)) as db:
+                rows=db.execute('SELECT ticket FROM outbox ORDER BY ticket').fetchall()
+                self.assertEqual([row[0] for row in rows],[1,2,3,4,5])
