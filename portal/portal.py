@@ -279,6 +279,28 @@ def create_app(config=None):
                       (name.strip()[:100] or 'Administração RAFAHMED',email.lower(),generate_password_hash(password)))
         click.echo('Administrador criado. Cadastre o segundo fator no primeiro acesso.')
 
+    @app.cli.command('portal-send')
+    @click.option('--limit',default=50,show_default=True)
+    @click.option('--loop',default=0,help='Repetir a cada N segundos (worker). 0 processa uma vez.')
+    def send_cmd(limit,loop):
+        """Entrega a fila de notificações pelo backend configurado (PORTAL_MAIL_BACKEND, padrão dryrun)."""
+        backend=notify.backend_from(app.config)
+        while True:
+            stats=notify.deliver(connect,backend,limit)
+            click.echo(f'Backend {backend.name}: '+', '.join(f'{k} {v}' for k,v in stats.items()))
+            if not loop:
+                break
+            time.sleep(loop)
+
+    @app.cli.command('portal-send-test')
+    @click.argument('email')
+    def send_test(email):
+        """Enfileira uma mensagem de teste para validar a caixa de destino (sem dados de pacientes)."""
+        with connect() as c:
+            notify.enqueue(c,'teste',f'teste:{secrets.token_hex(6)}',email.lower(),'RAFAHMED: teste do portal',
+                           'Mensagem de teste do portal institucional RAFAHMED. Nenhuma ação é necessária.')
+        click.echo('Mensagem de teste enfileirada. Execute portal-send.')
+
     @app.cli.command('reset-totp')
     @click.argument('email')
     def reset_totp(email):
@@ -510,6 +532,11 @@ def create_app(config=None):
                 WHERE i.expires>? AND (? OR (i.org=? AND i.role='member')) ORDER BY i.expires LIMIT 100''',
                 (now(),role=='admin',u['org'])).fetchall()
         units=db().execute('SELECT id,kind,name FROM unit WHERE org=? AND active=1 ORDER BY kind,name',(u['org'],)).fetchall() if role=='manager' else []
+        mail=failures=None
+        if role=='admin':
+            mail=dict(db().execute('SELECT state,count(*) FROM message GROUP BY state').fetchall())
+            failures=[dict(id=r['id'],label=notify.label(r['dedup']),kind=r['kind'],attempts=r['attempts'],error=r['last_error'],state=r['state'])
+                      for r in db().execute("SELECT * FROM message WHERE state IN ('erro','falhou') ORDER BY id DESC LIMIT 50").fetchall()]
         if role=='admin':
             links=db().execute('''SELECT o.id,o.name,o.kind,l.company FROM org o
                  LEFT JOIN directory_link l ON l.org=o.id ORDER BY o.name''').fetchall()
@@ -521,7 +548,8 @@ def create_app(config=None):
                   +where+' ORDER BY t.id DESC',args).fetchall()
         return render_template('portal.html',mode='home',links=links,roles=ROLES,orgs=orgs,people=people,staff=staff,tickets=tickets,
                                events=events,services=GROUP if role=='manager' else PERSONAL,q=q,invites=invites,units=units,
-                               titles=STAFF_TITLES,now=now(),durations=DURATIONS)
+                               titles=STAFF_TITLES,now=now(),durations=DURATIONS,mail=mail,failures=failures,
+                               mail_backend=app.config.get('MAIL_BACKEND') or os.environ.get('PORTAL_MAIL_BACKEND','dryrun'))
 
     @app.get('/instituicao/<int:oid>')
     def org_page(oid):
@@ -770,6 +798,10 @@ def create_app(config=None):
             else:
                 db().execute('UPDATE account SET totp=NULL,totp_step=0,version=version+1 WHERE id=?',(a['id'],))
                 audit('Segundo fator redefinido',a['org'],a['id'])
+        elif action=='reenviar' and role=='admin':
+            if not db().execute("UPDATE message SET state='erro',attempts=0,next_at=0 WHERE id=? AND state='falhou'",(required('id'),)).rowcount:
+                abort(409)
+            audit('Notificação reenfileirada',None,None)
         elif action=='pedido' and role in ('member','manager'):
             service=required('service')
             if service not in (GROUP if role=='manager' else PERSONAL):

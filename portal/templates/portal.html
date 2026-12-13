@@ -21,6 +21,9 @@
 {% for l in links %}<article><b>{{l.name}}</b><small>{{l.kind}} · Código local {{l.id}}</small>
 {% if l.company %}Diretório vinculado · {{l.company}}{% else %}Cadastro local{% endif %}
 <br><a href="{{request.script_root}}/?org={{l.id}}">Ver cadastros</a> · <a href="{{request.script_root}}/instituicao/{{l.id}}">Estrutura e contratos</a> · <a href="{{request.script_root}}/importar?org={{l.id}}">Importar participantes</a></article>{% endfor %}</details></section>
+<section><details><summary>Notificações ({{ mail.get('erro',0)+mail.get('falhou',0) }} com falha)</summary>
+<p>Backend: {{ 'simulado (nenhuma mensagem real é enviada)' if mail_backend|string=='dryrun' else mail_backend }}. {% for k,v in mail.items() %}{{k}}: {{v}}{% if not loop.last %} · {% endif %}{% endfor %}</p>
+{% for f in failures %}<article class="row"><div>{{f.label}} · {{f.state}}<small>{{f.attempts}} tentativa(s) · {{f.error}}</small></div>{% if f.state=='falhou' %}<form method="post" action="{{ request.script_root }}/reenviar">{{m.token()}}<input type="hidden" name="id" value="{{f.id}}"><button>Reenviar</button></form>{% endif %}</article>{% else %}Sem falhas de envio.{% endfor %}</details></section>
 <section><h2>Nova instituição</h2><form action="{{ request.script_root }}/instituicao" method="post">{{m.token()}}<label>Nome<input name="name" required></label><label>Tipo<select name="kind"><option>Empresa</option><option>Igreja</option></select></label><button>Salvar instituição</button></form></section>{% endif %}
 {% if role in ['admin','manager'] %}<section><h2>Convidar pessoa</h2><form action="{{ request.script_root }}/convidar" method="post">{{m.token()}}
 {% if role=='admin' %}<label>Perfil<select name="role"><option value="manager">Gestor da instituição</option><option value="member">Colaborador ou membro</option><option value="staff">Profissional RAFAHMED</option></select></label>{{m.orgselect()}}
