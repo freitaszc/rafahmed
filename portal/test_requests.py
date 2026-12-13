@@ -107,6 +107,8 @@ class Requests(PortalCase):
         self.sched(self.admin, other, e, '2099-10-03T17:00', 30)
         self.post(self.eva, 'agenda', 409, slot='2099-10-03T17:15', duration=30)
         self.assertEqual(self.member.get('/agenda').status_code, 403)
+        self.assertIn('03/10/2099 14:00', self.page(self.eva, '/agenda'))
+        self.assertIn('RM', self.page(self.admin, f'/agenda?staff={d}'))
 
     def test_duplicate_submission_and_disabled_owner(self):
         self.post(self.member, 'pedido', service='Clínica geral')

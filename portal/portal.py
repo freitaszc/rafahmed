@@ -229,7 +229,8 @@ def create_app(config=None):
         problems=check_app(app)
         if problems:
             raise RuntimeError(' '.join(problems))
-        app.wsgi_app=ProxyFix(app.wsgi_app,x_for=1,x_proto=1)
+        hops=int(env.get('PORTAL_PROXY_HOPS','1'))
+        app.wsgi_app=ProxyFix(app.wsgi_app,x_for=hops,x_proto=hops)
     pg=app.config['DATABASE'].startswith(('postgresql://','postgres://'))
     errors=(sqlite3.IntegrityError,)
     if pg:
