@@ -1,5 +1,7 @@
 """Portal institucional isolado. Não utiliza o banco clínico."""
 import os
+import re
+from urllib.parse import quote
 import secrets
 import sqlite3
 from datetime import datetime, timedelta, timezone
@@ -28,6 +30,7 @@ CREATE TABLE IF NOT EXISTS org(id INTEGER PRIMARY KEY,name TEXT NOT NULL UNIQUE 
 CREATE TABLE IF NOT EXISTS account(id INTEGER PRIMARY KEY,name TEXT NOT NULL,email TEXT UNIQUE NOT NULL,
  password TEXT NOT NULL,role TEXT NOT NULL,org INTEGER REFERENCES org,active INTEGER DEFAULT 1,version INTEGER DEFAULT 1,
  CHECK((role IN ('member','manager') AND org IS NOT NULL) OR (role IN ('admin','staff') AND org IS NULL)));
+CREATE TABLE IF NOT EXISTS team_contact(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, phone TEXT UNIQUE, staff INTEGER UNIQUE REFERENCES account(id));
 CREATE TABLE IF NOT EXISTS invite(hash TEXT PRIMARY KEY,email TEXT,org INTEGER REFERENCES org,role TEXT,
  creator INTEGER REFERENCES account,version INTEGER,expires INTEGER);
 CREATE TABLE IF NOT EXISTS ticket(id INTEGER PRIMARY KEY,owner INTEGER REFERENCES account,org INTEGER REFERENCES org,
@@ -273,7 +276,7 @@ def create_app(config=None):
         if role=='admin':
             links=db().execute('''SELECT o.id,o.name,o.kind,l.company FROM org o
                  LEFT JOIN directory_link l ON l.org=o.id ORDER BY o.name''').fetchall()
-            staff=db().execute("SELECT id,name FROM account WHERE role='staff' AND active=1").fetchall()
+            staff=db().execute("SELECT id,name,email FROM account WHERE role='staff' AND active=1 ORDER BY name").fetchall()
         where,args={'admin':('1=1',()),'manager':("t.org=? AND t.kind='institution'",(u['org'],)),
                     'staff':('''(t.staff=? OR EXISTS (SELECT 1 FROM booking b WHERE b.ticket=t.id AND b.staff=?))''',(u['id'],u['id'])),'member':('t.owner=?',(u['id'],))}[role]
         tickets=db().execute("""SELECT t.*,coalesce((SELECT max(minutes) FROM booking WHERE ticket=t.id),60) duration,a.name requester,o.name institution,s.name professional FROM ticket t
@@ -285,7 +288,25 @@ def create_app(config=None):
                 JOIN ticket t ON t.id=b.ticket WHERE b.staff<>t.staff AND """+where+' ORDER BY a.name',args)
             for row in rows.fetchall():
                 team.setdefault(row['ticket'],[]).append(row['name'])
-        return render_template('portal.html',team=team,mode='home' ,links=links,roles=ROLES,orgs=orgs,people=people,staff=staff,tickets=tickets,
+        contacts=[]
+        notices={}
+        if role=='admin':
+            contacts=db().execute("SELECT * FROM team_contact ORDER BY name").fetchall()
+            assigned=db().execute("""SELECT b.ticket,c.name,c.phone,t.slot,t.service,b.minutes FROM booking b
+                JOIN ticket t ON t.id=b.ticket JOIN account a ON a.id=b.staff
+                JOIN team_contact c ON c.staff=a.id
+                WHERE t.state='Agendado' AND a.active=1 AND a.role='staff' AND c.phone IS NOT NULL
+                ORDER BY c.name""").fetchall()
+            for entry in assigned:
+                when=datetime.strptime(entry['slot'],'%Y-%m-%d %H:%M')
+                if when<=datetime.now(ZoneInfo('America/Sao_Paulo')).replace(tzinfo=None):
+                    continue
+                kind='Treinamento' if entry['service']=='Treinamento' else 'Atividade'
+                msg=(f"RAFAHMED | {kind} em {when:%d/%m/%Y às %H:%M} (Brasília), "
+                     f"{entry['minutes']} min. Confirme sua agenda em https://www.rafahmed.com.br/portal/entrar")
+                notices.setdefault(entry['ticket'],[]).append((entry['name'],entry['phone'][-4:],
+                    'https://wa.me/55'+entry['phone']+'?text='+quote(msg,safe='')))
+        return render_template('portal.html',team=team,contacts=contacts,notices=notices,mode='home' ,links=links,roles=ROLES,orgs=orgs,people=people,staff=staff,tickets=tickets,
                                events=events,services=GROUP if role=='manager' else PERSONAL,q=q)
 
     @app.post('/<action>')
@@ -298,6 +319,34 @@ def create_app(config=None):
                 abort(400)
             if not db().execute('INSERT INTO org(name,kind) VALUES(?,?) ON CONFLICT DO NOTHING',(required('name'),kind)).rowcount:
                 abort(409)
+        elif action=='equipe' and role=='admin':
+            name=required('name')
+            phone=re.sub(r'[ ()+.-]','',request.form.get('phone',''))
+            if phone.startswith('55') and len(phone)==13:
+                phone=phone[2:]
+            if phone and not re.fullmatch(r'[1-9][0-9]9[0-9]{8}',phone):
+                flash('Confira o celular com DDD e nove dígitos.')
+                return redirect(url_for('home',_anchor='equipe'))
+            staff=request.form.get('staff') or None
+            if staff and (not re.fullmatch('[1-9][0-9]{0,8}',staff) or not one(
+                    "SELECT id FROM account WHERE id=? AND role='staff' AND active=1",int(staff))):
+                abort(400)
+            cid=request.form.get('contact')
+            try:
+                if cid:
+                    if not re.fullmatch('[1-9][0-9]{0,8}',cid) or not db().execute(
+                        'UPDATE team_contact SET name=?,phone=?,staff=? WHERE id=?',
+                        (name,phone or None,staff,int(cid))).rowcount:
+                        abort(400)
+                else:
+                    db().execute('INSERT INTO team_contact(name,phone,staff) VALUES(?,?,?)',
+                                 (name,phone or None,staff))
+                audit('Contato profissional atualizado',None,u['id'])
+                db().commit()
+                flash('Equipe atualizada.')
+            except errors:
+                flash('Nome, telefone ou acesso já vinculado a outro contato.')
+            return redirect(url_for('home',_anchor='equipe'))
         elif action=='convidar' and role in ('manager','admin'):
             target='member' if role=='manager' else required('role')
             if target not in ('manager','member','staff'):
