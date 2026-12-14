@@ -3785,5 +3785,15 @@ def confirm_pix():
 # ------------------------------------------------------------------------------
 # Entry point
 # ------------------------------------------------------------------------------
+if os.environ.get('RAFAH_PORTAL_LIVE') == '1':
+    try:
+        from portal.integration import mount
+        mount(app)
+    except Exception:
+        app.logger.error('Portal institucional indisponível. Confira a configuração do serviço.')
+elif os.environ.get('RAFAH_PORTAL_STAGE') == '1':
+    from portal.integration import mount
+    mount(app)
+
 if __name__ == '__main__':
     app.run(debug=os.getenv("FLASK_DEBUG", "0") == "1")

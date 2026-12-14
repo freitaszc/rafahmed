@@ -1,0 +1,55 @@
+<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RAFAHMED | Portal institucional</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6fa;color:#133459;font:16px/1.5 system-ui}
+header,main{padding:22px max(5vw,(100vw - 1140px)/2)}header,.row{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+header,section{background:white}header b{font-size:24px;letter-spacing:-1px}em{color:#c51232;font-style:normal}section{padding:24px;border-radius:20px;border:1px solid #dae4ef;margin-bottom:20px;min-width:0;overflow-wrap:anywhere}
+h1,h2,p{margin:0 0 14px}h1{font-size:clamp(26px,4vw,42px);letter-spacing:-1px}h2{font-size:21px}small,label{display:block;font-size:14px;color:#45617c}
+article,details{border-top:1px solid #e5ecf3;padding:14px 0}summary{cursor:pointer;font-weight:650}input,select,button{font:inherit;border-radius:10px;border:1px solid #bdcddd;background:white;padding:11px;color:inherit;max-width:100%}input,select{margin:5px 0 13px;width:100%}button{font-weight:650;font-size:14px;cursor:pointer;background:#113a64;color:white;border:0;padding:12px 17px}.primary{background:#be1434}button:hover{background:#136e78}.grid{display:grid;grid-template-columns: minmax(300px,2fr) 3fr;gap:22px}a{color:#114e84;font-weight:600}.notice{padding:12px 16px;background:#dff2ef;color:#175352;border-radius:12px;margin-bottom:20px}.entry{max-width:480px;margin:4vh auto}code{user-select:all}form.inline{margin:0}.inline input{width:auto}article button{margin-top:6px} @media(max-width:760px){.grid{display:block}section{padding:17px}}
+</style>
+{% macro token() %}<input type="hidden" name="csrf" value="{{ session.csrf }}">{% endmacro %}
+{% macro orgselect() %}<label>Instituição<select name="org"><option value="">Selecione</option>{% for o in orgs %}<option value="{{o.id}}" {% if request.args.get('org')==o.id|string %}selected{% endif %}>{{o.name}} ({{o.kind}})</option>{% endfor %}</select></label>{% endmacro %}
+<header><b><em>RAFAH</em>MED</b>Portal institucional{% if g.user %}<form action="{{ request.script_root }}/sair" method="post">{{token()}}<button>Sair</button></form>{% endif %}</header>
+<main><div class="notice">{% if config.PORTAL_LIVE %}Portal institucional · Acesso por convite. Não registre sintomas, diagnósticos ou documentos clínicos. Acompanhe seus pedidos pelo painel. Não há envio automático de e-mail.{% else %}Homologação privada. Use somente dados fictícios. Nenhum e-mail é enviado.{% endif %}</div>
+{% for m in get_flashed_messages() %}<p role="status">{{m}}</p>{% endfor %}
+{% if mode=='error' %}<section><h2>{{ {400:'Confira os campos ou a validade do convite.',403:'Acesso não autorizado ou sessão expirada.',409:'Registro duplicado ou horário indisponível.'}[status] }}</h2><a href="{{ request.script_root }}/">Voltar</a></section>
+{% elif mode=='code' %}<section class="entry"><h2>Convite individual</h2><p>Copie o código agora. Ele vale por 24 horas e só pode ser usado uma vez.</p><p><code>{{code}}</code></p><p>Abra <a href="{{ request.script_root }}/ativar">Ativar acesso</a> em outro navegador com o e-mail convidado.</p><a href="{{ request.script_root }}/">Voltar ao painel</a></section>
+{% elif mode in ['login','activate'] %}<section class="entry"><h1>{{'Entrar' if mode=='login' else 'Ativar acesso'}}</h1><form method="post">{{token()}}
+{% if mode=='activate' %}<label>Código de ativação<input type="password" autocomplete="off" name="code" required></label><label>Nome<input name="name" maxlength="100" required></label>{% endif %}
+<label>E-mail<input name="email" type="email" required></label><label>Senha{% if mode=='activate' %} de pelo menos 12 caracteres{% endif %}<input name="password" type="password" required {% if mode=='activate' %}minlength="12" autocomplete="new-password"{% else %}autocomplete="current-password"{% endif %}></label>
+<button class="primary">{{'Entrar' if mode=='login' else 'Ativar cadastro'}}</button></form><br>{% if mode=='login' %}<a href="{{ request.script_root }}/ativar">Ativar meu acesso</a>{% else %}<a href="{{ request.script_root }}/entrar">Voltar ao login</a>{% endif %}</section>
+{% else %}
+{% set role=g.user.role %}
+<small>{{roles[role]}}{% if role=='manager' %} · {{orgs[0].name}}{% endif %}</small><h1>Olá, {{g.user.name}}</h1>
+<div class="grid"><div>
+{% if role in ['manager','member'] %}<section><h2>{{'Pedido institucional' if role=='manager' else 'Solicitar atendimento'}}</h2>
+<form action="{{ request.script_root }}/pedido" method="post">{{token()}}<label>Serviço<select name="service">{% for s in services %}<option>{{s}}</option>{% endfor %}</select></label><button class="primary">Registrar pedido</button></form><small>Aguarde a confirmação do horário pela RAFAHMED.</small></section>{% endif %}
+{% if role=='admin' %}<section><details><summary>Instituições e vínculos ({{links|length}})</summary>
+{% for l in links %}<article><b>{{l.name}}</b><small>{{l.kind}} · Código local {{l.id}}</small>
+{% if l.company %}Diretório vinculado · {{l.company}}{% else %}Cadastro local{% endif %}
+<br><a href="{{request.script_root}}/?org={{l.id}}">Ver cadastros</a></article>{% endfor %}</details></section>
+<section><h2>Nova instituição</h2><form action="{{ request.script_root }}/instituicao" method="post">{{token()}}<label>Nome<input name="name" required></label><label>Tipo<select name="kind"><option>Empresa</option><option>Igreja</option></select></label><button>Salvar instituição</button></form></section>{% endif %}
+{% if role in ['admin','manager'] %}<section><h2>Convidar pessoa</h2><form action="{{ request.script_root }}/convidar" method="post">{{token()}}
+{% if role=='admin' %}<label>Perfil<select name="role"><option value="manager">Gestor da instituição</option><option value="member">Colaborador ou membro</option><option value="staff">Profissional RAFAHMED</option></select></label>{{orgselect()}}<small>O profissional da RAFAHMED atende os pedidos que lhe forem atribuídos.</small>{% else %}<p>O participante ficará vinculado a {{orgs[0].name}}.</p>{% endif %}
+<label>E-mail individual<input name="email" type="email" required></label><button class="primary">Gerar convite</button></form></section>
+<section><details><summary>Histórico de acessos</summary>{% for e in events %}<article>{{e.event}} · {{e.target}}<small>{{e.actor}} · {{e.created}} UTC</small></article>{% else %}Sem alterações.{% endfor %}</details></section>
+{% elif role=='staff' %}<section><h2>Agenda profissional</h2>Somente atividades atribuídas a você. Horário de Brasília.</section>{% endif %}
+</div><div>
+{% if role in ['admin','manager'] %}
+<section><h2>Cadastros</h2><form method="get"><label>Buscar pessoa<input type="search" name="q" value="{{q}}" placeholder="Nome, e-mail ou instituição"></label>{% if role=='admin' %}{{orgselect()}}{% endif %}<button>Pesquisar</button></form>
+<small>Até 200 resultados. Refine a busca por nome ou e-mail.</small>
+{% for a in people %}<article class="row"><div><b>{{a.name}}</b> · {{a.institution or 'RAFAHMED'}}<small>{{a.email}} · {{roles[a.role]}} · {{'Ativo' if a.active else 'Inativo'}}</small></div>
+{% if a.role!='admin' %}<form method="post" action="{{ request.script_root }}/situacao">{{token()}}<input name="id" type="hidden" value="{{a.id}}"><button>{{'Desligar' if a.active else 'Reativar'}}</button></form>{% endif %}</article>{% else %}<p>Nenhum cadastro encontrado.</p>{% endfor %}</section>
+{% endif %}
+<section><h2>{{'Minha agenda' if role=='staff' else 'Solicitações'}} ({{tickets|length}})</h2>
+{% for t in tickets %}<article><small>RM{{t.id}} · {{t.state}}</small><b>{{t.service}}</b><p>{{t.institution}}{% if role in ['admin','staff'] %} · {{t.requester}}{% endif %}</p>
+{% if t.slot %}{{t.slot}} · Brasília · {{t.duration}} min · {{t.professional}}{% for person in team.get(t.id,[]) %}, {{person}}{% endfor %}{% endif %}
+{% if role=='admin' and t.state in ('Recebido','Agendado') %}
+{% if t.slot %}<details><summary>Reagendar e definir a equipe</summary>{% endif %}
+<form method="post" action="{{ request.script_root }}/{{'reagendar' if t.slot else 'agendar'}}">{{token()}}<input type="hidden" name="id" value="{{t.id}}">{% if t.service=='Treinamento' %}<fieldset><legend>Equipe do treinamento</legend>{% for a in staff %}<label><input style="width:auto" type="checkbox" name="staff" value="{{a.id}}"> {{a.name}}</label>{% endfor %}</fieldset>{% else %}<label>Profissional<select name="staff" required><option value="">Selecione</option>{% for a in staff %}<option value="{{a.id}}">{{a.name}}</option>{% endfor %}</select></label>{% endif %}<label>Duração em minutos<input type="number" min="5" max="480" name="duration" value="{{t.duration}}" required></label><label>Data e horário de Brasília<input type="datetime-local" name="slot" required></label><button>{{'Confirmar nova agenda' if t.slot else 'Agendar'}}</button></form>
+{% if t.slot %}</details>{% endif %}
+<details><summary>Atualizar situação</summary>
+{% for action,label in [('cancelar','Confirmar cancelamento'),('concluir','Confirmar conclusão')] %}
+{% if action=='cancelar' or t.slot %}<form method="post" action="{{request.script_root}}/{{action}}">{{token()}}<input type="hidden" name="id" value="{{t.id}}"><button>{{label}}</button></form>{% endif %}
+{% endfor %}</details>{% endif %}</article>{% else %}Nenhum pedido até o momento.{% endfor %}</section></div></div>
+{% endif %}</main></html>

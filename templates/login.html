@@ -206,6 +206,12 @@
           <p class="text-center text-[#f87171] font-semibold mt-2">{{ error }}</p>
           {% endif %}
         </form>
+        {% if config.get('INSTITUTIONAL_PORTAL') %}
+        <div class="text-center mt-6">
+          <a class="font-semibold underline" href="/portal/">Portal de empresas e igrejas</a>
+          <p class="text-sm">Acesso institucional por convite</p>
+        </div>
+        {% endif %}
 
         <div class="text-center mt-6 text-sm">
           <span class="text-[var(--text-dim)]">Ainda não tem conta?</span>
