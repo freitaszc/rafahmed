@@ -46,6 +46,7 @@ nav{display:flex;gap:12px;flex-wrap:wrap;margin:0 0 24px}nav a,.zap{display:inli
 {% if c %}<small>{{'Celular final ' ~ c.phone[-4:] if c.phone else 'Sem celular'}} · {{'Conta ativa vinculada' if c.staff in staff|map(attribute='id')|list else 'Sem conta ativa vinculada'}}</small>{% endif %}</summary>
 <form method="post" action="{{request.script_root}}/equipe">{{token()}}
 {% if c %}<input type="hidden" name="contact" value="{{c.id}}">{% endif %}
+{% if c and c.email %}<p><small>E-mail de contato</small>{{c.email}}</p>{% endif %}
 <label>Nome profissional<input name="name" required maxlength="100" value="{{c.name if c else ''}}"></label>
 <label>WhatsApp com DDD<input type="tel" name="phone" maxlength="22" value="{{c.phone or '' if c else ''}}"></label>
 <label>Conta profissional<select name="staff"><option value="">Sem vínculo</option>
