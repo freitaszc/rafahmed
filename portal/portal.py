@@ -144,7 +144,7 @@ def create_app(config=None):
         session.setdefault('csrf',secrets.token_hex(24))
         g.user=one('SELECT id,name,role,org,version FROM account WHERE id=? AND active=1 AND version=?',
                    session.get('uid'),session.get('version'))
-        if request.endpoint not in ('login','activate','static') and not g.user:
+        if request.endpoint not in ('login','activate','static','recover') and not g.user:
             return redirect(url_for('login'))
 
     @app.after_request
@@ -173,6 +173,41 @@ def create_app(config=None):
             db().commit()
             flash('Confira o e-mail e a senha ou verifique se o acesso está ativo.')
         return render_template('portal.html',mode='login')
+
+    @app.route('/recuperar', methods=['GET','POST'])
+    def recover():
+        if request.method=='GET':
+            return render_template('portal.html',mode='recover')
+        key=throttle()
+        email=required('email',160).lower()
+        code=required('code').lower()
+        password=required('password',256)
+        if (len(password)<12 or password!=required('confirm',256)
+                or code in password.lower() or email==password.lower()):
+            db().commit()
+            flash('Confirme as duas senhas iguais, com pelo menos 12 caracteres, sem incluir o código.')
+            return redirect(url_for('recover'))
+        u=one('SELECT id,version,org FROM account WHERE email=? AND active=1',email)
+        if u:
+            token='reset:'+digest(f"{u['id']}:{u['version']}:{code}")
+            used=db().execute('DELETE FROM attempts WHERE keyhash=? AND started>? AND started<=?',
+                              (token,now()-900,now())).rowcount
+            if used==1:
+                updated=db().execute("""UPDATE account SET password=?,version=version+1
+                    WHERE id=? AND version=? AND active=1""",
+                    (generate_password_hash(password),u['id'],u['version'])).rowcount
+                if updated!=1:
+                    abort(409)
+                db().execute('DELETE FROM attempts WHERE keyhash IN (?,?)',(key,digest('login|'+email)))
+                db().execute("INSERT INTO history(actor,event,org,target) VALUES(?,?,?,?)",
+                             (u['id'],'Senha redefinida',u['org'],u['id']))
+                db().commit()
+                session.clear()
+                flash('Senha atualizada. Entre novamente. Convites pendentes emitidos por você precisam ser refeitos.')
+                return redirect(url_for('login'))
+        db().commit()
+        flash('Código inválido ou expirado. Confira também o e-mail cadastrado.')
+        return redirect(url_for('recover'))
 
     @app.post('/sair')
     def logout():
