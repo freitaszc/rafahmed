@@ -224,6 +224,10 @@ main>[role=status]{margin:0;padding:14px;background:#dbf3ec;text-align:center;fo
 <div class="workspacegrid"><div>
 {% if role in ['manager','member'] %}<section id="pedido"><h2>{{'Pedido institucional' if role=='manager' else 'Solicitar atendimento'}}</h2>
 <form action="{{ request.script_root }}/pedido" method="post">{{token()}}<label>Serviço<select name="service">{% for s in services %}<option value="{{s}}" {% if s in activities %}data-activity{% endif %}>{{"DDS (Diálogo Diário de Segurança)" if s=="DDS" else s}}</option>{% endfor %}</select></label>{% if role=='manager' %}
+<fieldset id="consultFields" hidden disabled style="min-width:0;border:0;padding:0;margin:0">
+<label>Tipo de atendimento<select name="specialty" required><option value="">Selecione o atendimento</option>{% for specialty in consultations %}<option>{{specialty}}</option>{% endfor %}</select></label>
+<small>Pedido institucional de disponibilidade. Para agendar um atendimento pessoal, o participante deve usar o próprio acesso.</small>
+</fieldset>
 <fieldset id="activityFields" hidden disabled style="min-width:0;border:0;padding:0;margin:0">
 <legend>Detalhes da atividade</legend>
 <label>Dia de preferência<input type="date" min="{{local_now[:10]}}" name="day"></label>

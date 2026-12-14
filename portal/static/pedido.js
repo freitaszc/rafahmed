@@ -1,8 +1,12 @@
 (() => {
   const fields = document.getElementById('activityFields');
+  const consultations = document.getElementById('consultFields');
   const form = fields.form;
   const {service, mode, topic, day, requested_time} = form.elements;
   function sync() {
+    const consult = service.value === 'Solicitar consultas';
+    consultations.disabled = consultations.hidden = !consult;
+    consultations.style.display = consult ? 'block' : 'none';
     const active = service.selectedOptions[0].hasAttribute('data-activity');
     fields.disabled = fields.hidden = !active;
     fields.style.display = active ? 'block' : 'none';

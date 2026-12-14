@@ -43,7 +43,8 @@ def notify_office(ticket):
 
 PERSONAL = ('Clínica geral','Psicologia','Psiquiatria','Orientação')
 ACTIVITIES = ('DDS','Palestra','Treinamento')
-GROUP = ('Campanha','DDS','Treinamento','Palestra','Relatório institucional','Apoio à NR-1','Reunião de devolutiva')
+CONSULTATIONS = tuple('Consulta · '+s for s in PERSONAL)
+GROUP = ('Campanha','DDS','Treinamento','Palestra','Relatório institucional','Apoio à NR-1','Reunião de devolutiva') + CONSULTATIONS
 ROLES = {'admin':'Administração', 'manager':'Gestão institucional', 'staff':'Profissional', 'member':'Participante'}
 AGENDA = """CREATE TABLE IF NOT EXISTS booking(
  ticket INTEGER NOT NULL REFERENCES ticket,
@@ -356,7 +357,7 @@ def create_app(config=None):
         queued={r['ticket'] for r in db().execute("SELECT ticket FROM outbox WHERE sent IS NULL").fetchall()} if role=='admin' else set()
         return render_template('portal.html',pending=pending,booked=booked,program=program,programs=PROGRAMS,queued=queued,
                                mail_ready=email_ready(),local_now=today.strftime('%Y-%m-%d %H:%M'),team=team,contacts=contacts,notices=notices,mode='home' ,links=links,roles=ROLES,orgs=orgs,people=people,staff=staff,tickets=tickets,
-                               events=events,activities=ACTIVITIES,services=GROUP if role=='manager' else PERSONAL,q=q)
+                               events=events,activities=ACTIVITIES,consultations=PERSONAL,services=GROUP[:-len(CONSULTATIONS)]+('Solicitar consultas',) if role=='manager' else PERSONAL,q=q)
 
     @app.get('/indicadores')
     def indicators():
@@ -396,6 +397,7 @@ def create_app(config=None):
             services[r['service']]+=1
             if r['state']=='Agendado' and r['slot'] and r['slot']>=today.strftime('%Y-%m-%d %H:%M'):
                 upcoming.append((datetime.strptime(r['slot'],'%Y-%m-%d %H:%M').strftime('%d/%m/%Y às %H:%M'),r['service'],r['name']))
+        services['Consultas institucionais']=sum(services.pop(item) for item in CONSULTATIONS)
         if request.args.get('csv')=='1':
             data='Grupo;Indicador;Quantidade\r\n'+''.join(
                 f'{group};{label};{value}\r\n' for group,metrics in [('Situação',counts),('Serviço',services)]
@@ -500,6 +502,11 @@ def create_app(config=None):
             audit('Desligamento' if a['active'] else 'Reativação',a['org'],a['id'])
         elif action=='pedido' and role in ('member','manager'):
             service=required('service')
+            if role=='manager' and service=='Solicitar consultas':
+                specialty=required('specialty')
+                if specialty not in PERSONAL:
+                    abort(400)
+                service='Consulta · '+specialty
             if service not in (GROUP if role=='manager' else PERSONAL):
                 abort(400)
             tid=db().execute('INSERT INTO ticket(owner,org,kind,service) VALUES(?,?,?,?) RETURNING id',

@@ -90,3 +90,9 @@ class Operation(unittest.TestCase):
             self.assertNotIn('09/09/2099',admin.get('/portal/').text)
             for bad in [dict(audience='0'),dict(requested_minutes='481'),dict(requested_time='09:00'),dict(mode='custom',topic=' ')]:
                 post(manager,'pedido',400,service='DDS',**bad)
+
+            post(manager,'pedido',400,service='Solicitar consultas',specialty='Outra')
+            for specialty in ('Clínica geral','Psicologia','Psiquiatria','Orientação'):
+                post(manager,'pedido',service='Solicitar consultas',specialty=specialty)
+                self.assertIn('Consulta · '+specialty,admin.get('/portal/').text)
+                self.assertNotIn('Consulta · '+specialty,other.get('/portal/').text)
