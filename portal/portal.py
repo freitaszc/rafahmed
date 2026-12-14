@@ -1,5 +1,7 @@
 """Portal institucional isolado. Não utiliza o banco clínico."""
 import os
+import json
+import http.client
 import re
 from urllib.parse import quote
 import secrets
@@ -16,8 +18,31 @@ if __package__:
 else:
     import directory, ambiente
 
+PROGRAMS=('Comunhão','Servir','PastoreAR')
+def email_ready():
+    return bool(os.getenv('RAFAH_RESEND_KEY') and os.getenv('RAFAH_MAIL_FROM'))
+
+def notify_office(ticket):
+    # Only ticket identifiers go to the administrative inbox, never contact or health data.
+    if not email_ready():
+        return False
+    conn=http.client.HTTPSConnection('api.resend.com',timeout=4)
+    try:
+        body=json.dumps({'from':os.environ['RAFAH_MAIL_FROM'],'to':['rafahmedbr@gmail.com'],
+             'subject':f'RAFAHMED | Solicitação RM{ticket}',
+             'text':f'Novo pedido RM{ticket}. Consulte o painel em https://www.rafahmed.com.br/portal/#agenda'})
+        conn.request('POST','/emails',body,{'Authorization':'Bearer '+os.environ['RAFAH_RESEND_KEY'],
+            'Content-Type':'application/json','User-Agent':'RafahMed/1.0',
+            'Idempotency-Key':f'rafahmed-pedido-{ticket}'})
+        response=conn.getresponse()
+        return 200<=response.status<300 and bool(json.loads(response.read(8192)).get('id'))
+    except (OSError,ValueError,KeyError,AttributeError,http.client.HTTPException):
+        return False
+    finally:
+        conn.close()
+
 PERSONAL = ('Clínica geral','Psicologia','Psiquiatria','Orientação')
-GROUP = ('Campanha','Treinamento','Palestra','Relatório institucional','Apoio à NR-1')
+GROUP = ('Campanha','Treinamento','Palestra','Relatório institucional','Apoio à NR-1','Reunião de devolutiva')
 ROLES = {'admin':'Administração', 'manager':'Gestão institucional', 'staff':'Profissional', 'member':'Participante'}
 AGENDA = """CREATE TABLE IF NOT EXISTS booking(
  ticket INTEGER NOT NULL REFERENCES ticket,
@@ -30,7 +55,9 @@ CREATE TABLE IF NOT EXISTS org(id INTEGER PRIMARY KEY,name TEXT NOT NULL UNIQUE 
 CREATE TABLE IF NOT EXISTS account(id INTEGER PRIMARY KEY,name TEXT NOT NULL,email TEXT UNIQUE NOT NULL,
  password TEXT NOT NULL,role TEXT NOT NULL,org INTEGER REFERENCES org,active INTEGER DEFAULT 1,version INTEGER DEFAULT 1,
  CHECK((role IN ('member','manager') AND org IS NOT NULL) OR (role IN ('admin','staff') AND org IS NULL)));
-CREATE TABLE IF NOT EXISTS team_contact(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, phone TEXT UNIQUE, staff INTEGER UNIQUE REFERENCES account(id));
+CREATE TABLE IF NOT EXISTS team_contact(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, phone TEXT UNIQUE, staff INTEGER UNIQUE REFERENCES account(id),email TEXT UNIQUE);
+CREATE TABLE IF NOT EXISTS org_program(org INTEGER PRIMARY KEY REFERENCES org(id),program TEXT NOT NULL);
+
 CREATE TABLE IF NOT EXISTS invite(hash TEXT PRIMARY KEY,email TEXT,org INTEGER REFERENCES org,role TEXT,
  creator INTEGER REFERENCES account,version INTEGER,expires INTEGER);
 CREATE TABLE IF NOT EXISTS ticket(id INTEGER PRIMARY KEY,owner INTEGER REFERENCES account,org INTEGER REFERENCES org,
@@ -38,6 +65,7 @@ CREATE TABLE IF NOT EXISTS ticket(id INTEGER PRIMARY KEY,owner INTEGER REFERENCE
 CREATE UNIQUE INDEX IF NOT EXISTS staff_time ON ticket(staff,slot) WHERE state='Agendado';
 CREATE UNIQUE INDEX IF NOT EXISTS person_time ON ticket(owner,slot) WHERE state='Agendado' AND kind='individual';
 CREATE TABLE IF NOT EXISTS history(id INTEGER PRIMARY KEY,actor INTEGER,event TEXT,org INTEGER,target INTEGER,created TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS preference(ticket INTEGER PRIMARY KEY REFERENCES ticket(id),day TEXT NOT NULL,period TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS outbox(ticket INTEGER PRIMARY KEY REFERENCES ticket,sent TEXT);
 """
 
@@ -134,6 +162,8 @@ def create_app(config=None):
 
     @app.before_request
     def prepare():
+        if request.endpoint=='static':
+            return None
         if pg:
             try:
                 g.conn=connect()
@@ -249,6 +279,8 @@ def create_app(config=None):
             db().execute('DELETE FROM attempts WHERE keyhash=?',(key,))
             uid=db().execute('INSERT INTO account(name,email,password,org,role) VALUES(?,?,?,?,?) RETURNING id',
                 (required('name'),t['email'],generate_password_hash(password),t['org'],t['role'])).fetchone()[0]
+            if t['role']=='staff':
+                db().execute('UPDATE team_contact SET staff=? WHERE lower(email)=? AND staff IS NULL',(uid,t['email']))
             db().execute('DELETE FROM invite WHERE email=?',(t['email'],))
             db().execute("INSERT INTO history(actor,event,org,target) VALUES(?,'Ativação',?,?)",(uid,t['org'],uid))
             db().commit()
@@ -261,9 +293,18 @@ def create_app(config=None):
     def home():
         u=g.user
         role=u['role']
-        orgs=people=staff=events=links=[]
+        orgs=people=staff=events=links=pending=[]
+        today=datetime.now(ZoneInfo('America/Sao_Paulo'))
+        program=one('SELECT program FROM org_program WHERE org=?',u['org']) if u['org'] else None
         q=request.args.get('q','').strip()[:100]
         if role in ('admin','manager'):
+            pending=db().execute("""SELECT i.email,i.role,i.org,o.name institution,i.expires FROM invite i
+                JOIN account a ON a.id=i.creator LEFT JOIN org o ON o.id=i.org
+                WHERE a.version=i.version AND a.active=1 AND i.expires>? AND
+                (? OR (i.org=? AND i.role='member' AND i.creator=?)) ORDER BY i.expires""",
+                (now(),role=='admin',u['org'],u['id'])).fetchall()
+            pending=[(r['email'],r['role'],r['org'] or 0,r['institution'] or 'RAFAHMED',
+                datetime.fromtimestamp(r['expires'],ZoneInfo('America/Sao_Paulo')).strftime('%d/%m/%Y às %H:%M')) for r in pending]
             orgs=db().execute('SELECT * FROM org WHERE ? OR id=? ORDER BY name',(role=='admin',u['org'])).fetchall()
             scope=request.args.get('org',type=int) if role=='admin' else u['org']
             people=db().execute("""SELECT a.id,a.name,a.email,a.role,a.active,o.name institution FROM account a LEFT JOIN org o ON o.id=a.org
@@ -275,12 +316,12 @@ def create_app(config=None):
                 WHERE (? OR (h.org=? AND b.role='member')) AND (? IS NULL OR h.org=?) ORDER BY h.id DESC LIMIT 30""",
                 (role=='admin',u['org'],scope,scope)).fetchall()
         if role=='admin':
-            links=db().execute('''SELECT o.id,o.name,o.kind,l.company FROM org o
+            links=db().execute('''SELECT o.id,o.name,o.kind,l.company,p.program FROM org o LEFT JOIN org_program p ON p.org=o.id
                  LEFT JOIN directory_link l ON l.org=o.id ORDER BY o.name''').fetchall()
             staff=db().execute("SELECT id,name,email FROM account WHERE role='staff' AND active=1 ORDER BY name").fetchall()
         where,args={'admin':('1=1',()),'manager':("t.org=? AND t.kind='institution'",(u['org'],)),
                     'staff':('''(t.staff=? OR EXISTS (SELECT 1 FROM booking b WHERE b.ticket=t.id AND b.staff=?))''',(u['id'],u['id'])),'member':('t.owner=?',(u['id'],))}[role]
-        tickets=db().execute("""SELECT t.*,coalesce((SELECT max(minutes) FROM booking WHERE ticket=t.id),60) duration,a.name requester,o.name institution,s.name professional FROM ticket t
+        tickets=db().execute("""SELECT t.*,pref.day,pref.period,coalesce((SELECT max(minutes) FROM booking WHERE ticket=t.id),60) duration,a.name requester,o.name institution,s.name professional FROM ticket t LEFT JOIN preference pref ON pref.ticket=t.id
                   JOIN account a ON t.owner=a.id JOIN org o ON o.id=t.org LEFT JOIN account s ON t.staff=s.id WHERE """
                   +where+' ORDER BY t.id DESC',args).fetchall()
         team={}
@@ -307,7 +348,13 @@ def create_app(config=None):
                      f"{entry['minutes']} min. Confirme sua agenda em https://www.rafahmed.com.br/portal/entrar")
                 notices.setdefault(entry['ticket'],[]).append((entry['name'],entry['phone'][-4:],
                     'https://wa.me/55'+entry['phone']+'?text='+quote(msg,safe='')))
-        return render_template('portal.html',team=team,contacts=contacts,notices=notices,mode='home' ,links=links,roles=ROLES,orgs=orgs,people=people,staff=staff,tickets=tickets,
+        booked={}
+        if role=='admin':
+            for row in db().execute("SELECT b.ticket,b.staff FROM booking b JOIN ticket t ON t.id=b.ticket WHERE t.state='Agendado'").fetchall():
+                booked.setdefault(row['ticket'],[]).append(row['staff'])
+        queued={r['ticket'] for r in db().execute("SELECT ticket FROM outbox WHERE sent IS NULL").fetchall()} if role=='admin' else set()
+        return render_template('portal.html',pending=pending,booked=booked,program=program,programs=PROGRAMS,queued=queued,
+                               mail_ready=email_ready(),local_now=today.strftime('%Y-%m-%d %H:%M'),team=team,contacts=contacts,notices=notices,mode='home' ,links=links,roles=ROLES,orgs=orgs,people=people,staff=staff,tickets=tickets,
                                events=events,services=GROUP if role=='manager' else PERSONAL,q=q)
 
     @app.get('/indicadores')
@@ -366,8 +413,30 @@ def create_app(config=None):
             kind=required('kind')
             if kind not in ('Empresa','Igreja'):
                 abort(400)
-            if not db().execute('INSERT INTO org(name,kind) VALUES(?,?) ON CONFLICT DO NOTHING',(required('name'),kind)).rowcount:
+            saved=one('INSERT INTO org(name,kind) VALUES(?,?) ON CONFLICT DO NOTHING RETURNING id',required('name'),kind)
+            if not saved:
                 abort(409)
+            program=request.form.get('program','')
+            if program:
+                if kind!='Igreja' or program not in PROGRAMS:
+                    abort(400)
+                db().execute('INSERT INTO org_program(org,program) VALUES(?,?)',(saved['id'],program))
+        elif action=='programa' and role=='admin':
+            org=request.form.get('org',type=int)
+            program=request.form.get('program','')
+            if not one("SELECT id FROM org WHERE id=? AND kind='Igreja'",org) or program not in ('',*PROGRAMS):
+                abort(400)
+            if program:
+                db().execute('INSERT INTO org_program(org,program) VALUES(?,?) ON CONFLICT(org) DO UPDATE SET program=excluded.program',(org,program))
+            else:
+                db().execute('DELETE FROM org_program WHERE org=?',(org,))
+        elif action=='revogar' and role in ('admin','manager'):
+            email=required('email',160).lower()
+            if not db().execute("""DELETE FROM invite WHERE email=? AND role=? AND coalesce(org,0)=?
+                AND (? OR (creator=? AND org=? AND role='member'))""",
+                (email,required('role'),request.form.get('org',type=int),role=='admin',u['id'],u['org'])).rowcount:
+                abort(403)
+            audit('Convite revogado',u['org'],u['id'])
         elif action=='equipe' and role=='admin':
             name=required('name')
             phone=re.sub(r'[ ()+.-]','',request.form.get('phone',''))
@@ -380,21 +449,30 @@ def create_app(config=None):
             if staff and (not re.fullmatch('[1-9][0-9]{0,8}',staff) or not one(
                     "SELECT id FROM account WHERE id=? AND role='staff' AND active=1",int(staff))):
                 abort(400)
+            email=request.form.get('email','').strip().lower() or None
+            if email and (len(email)>160 or not re.fullmatch(r'[^@\s]+@[^@\s]+[.][^@\s]+',email)):
+                abort(400)
+            if staff:
+                account=one("SELECT email FROM account WHERE role='staff' AND active=1 AND id=?",int(staff))
+                if email and email!=account['email']:
+                    flash('Escolha a conta que corresponde ao e-mail do contato.')
+                    return redirect(url_for('home',_anchor='equipe'))
+                email=account['email']
             cid=request.form.get('contact')
             try:
                 if cid:
                     if not re.fullmatch('[1-9][0-9]{0,8}',cid) or not db().execute(
-                        'UPDATE team_contact SET name=?,phone=?,staff=? WHERE id=?',
-                        (name,phone or None,staff,int(cid))).rowcount:
+                        'UPDATE team_contact SET name=?,phone=?,staff=?,email=? WHERE id=?',
+                        (name,phone or None,staff,email,int(cid))).rowcount:
                         abort(400)
                 else:
-                    db().execute('INSERT INTO team_contact(name,phone,staff) VALUES(?,?,?)',
-                                 (name,phone or None,staff))
+                    db().execute('INSERT INTO team_contact(name,phone,staff,email) VALUES(?,?,?,?)',
+                                 (name,phone or None,staff,email))
                 audit('Contato profissional atualizado',None,u['id'])
                 db().commit()
                 flash('Equipe atualizada.')
             except errors:
-                flash('Nome, telefone ou acesso já vinculado a outro contato.')
+                flash('Nome, telefone, e-mail ou acesso já vinculado a outro contato.')
             return redirect(url_for('home',_anchor='equipe'))
         elif action=='convidar' and role in ('manager','admin'):
             target='member' if role=='manager' else required('role')
@@ -412,7 +490,7 @@ def create_app(config=None):
             db().execute('DELETE FROM invite WHERE email=? AND (org=? OR (org IS NULL AND ? IS NULL)) AND role=?',(email,org,org,target))
             db().execute('INSERT INTO invite VALUES(?,?,?,?,?,?,?)',(digest(code),email,org,target,u['id'],u['version'],now()+86400))
             db().commit()
-            return render_template('portal.html',mode='code',code=code)
+            return render_template('portal.html',mode='code',code=code,address=email,profile=ROLES[target])
         elif action=='situacao' and role in ('admin','manager'):
             a=one('SELECT * FROM account WHERE id=?',required('id'))
             if not a or a['role']=='admin' or (role=='manager' and (u['org']!=a['org'] or a['role']!='member')):
@@ -425,7 +503,21 @@ def create_app(config=None):
                 abort(400)
             tid=db().execute('INSERT INTO ticket(owner,org,kind,service) VALUES(?,?,?,?) RETURNING id',
                 (u['id'],u['org'],'institution' if role=='manager' else 'individual',service)).fetchone()[0]
+            day=request.form.get('day','')
+            if day:
+                try:
+                    day=datetime.strptime(day,'%Y-%m-%d').date()
+                except ValueError:
+                    abort(400)
+                period=request.form.get('period','Flexível')
+                if day<datetime.now(ZoneInfo('America/Sao_Paulo')).date() or period not in ('Flexível','Manhã','Tarde','Noite'):
+                    abort(400)
+                db().execute('INSERT INTO preference(ticket,day,period) VALUES(?,?,?)',(tid,day.isoformat(),period))
             db().execute('INSERT INTO outbox(ticket) VALUES(?)',(tid,))
+        elif action=='avisar' and role=='admin':
+            tid=request.form.get('id',type=int)
+            if not one("SELECT ticket FROM outbox JOIN ticket ON ticket.id=outbox.ticket WHERE ticket.id=? AND sent IS NULL AND state='Recebido'",tid):
+                abort(409)
         elif action in ('cancelar','concluir') and role=='admin':
             tid=required('id')
             if not tid.isascii() or not tid.isdigit() or not 0<int(tid)<=2147483647:
@@ -435,7 +527,10 @@ def create_app(config=None):
                 abort(409)
             if action=='concluir':
                 local=datetime.now(ZoneInfo('America/Sao_Paulo')).strftime('%Y-%m-%d %H:%M')
-                if ticket['state']!='Agendado' or ticket['slot']>local:
+                if ticket['state']=='Recebido' and ticket['service']=='Relatório institucional' and ticket['kind']=='institution':
+                    if request.form.get('delivered')!='yes':
+                        abort(400)
+                elif ticket['state']!='Agendado' or ticket['slot']>local:
                     abort(409)
             state='Cancelado' if action=='cancelar' else 'Concluído'
             db().execute('UPDATE ticket SET state=? WHERE id=?',(state,int(tid)))
@@ -497,8 +592,19 @@ def create_app(config=None):
         else:
             abort(403)
         db().commit()
-        flash(f'Pedido RM{tid} registrado.' if action=='pedido' else 'Alteração registrada.')
-        return redirect(url_for('home'))
+        if action in ('pedido','avisar'):
+            sent=notify_office(tid)
+            if sent:
+                db().execute('UPDATE outbox SET sent=? WHERE ticket=? AND sent IS NULL',(datetime.now(timezone.utc).isoformat(),tid))
+                db().commit()
+            if action=='avisar':
+                flash('Aviso aceito pelo serviço de e-mail.' if sent else 'O aviso permanece pendente.')
+            else:
+                flash(f'Pedido RM{tid} registrado. Acompanhe pelo painel.')
+        else:
+            flash('Alteração registrada.')
+        anchor={'instituicao':'instituicoes','programa':'instituicoes','revogar':'convites','situacao':'pessoas'}.get(action,'agenda')
+        return redirect(url_for('home',_anchor=anchor))
 
     @app.errorhandler(400)
     @app.errorhandler(403)
