@@ -90,3 +90,18 @@ class Flow(unittest.TestCase):
             with (Store(path) if path.startswith("postgres") else sqlite3.connect(path)) as db:
                 rows=db.execute('SELECT ticket FROM outbox ORDER BY ticket').fetchall()
                 self.assertEqual([row[0] for row in rows],[1,2,3,4,5])
+            post(admin,'agendar',409,id=2,staff=5,slot='2099-10-03T11:15',duration=30)
+            post(admin,'agendar',400,id=2,staff=[5,6],slot='2099-10-03T12:30')
+            post(admin,'agendar',id=2,staff=5,slot='2099-10-03T12:30')
+            post(member,'pedido',service='Psicologia')
+            post(admin,'agendar',409,id=6,staff=6,slot='2099-10-03T12:00')
+            post(a,'pedido',service='Treinamento')
+            post(admin,'agendar',409,id=7,staff=[5,6],slot='2099-10-04T09:30')
+            post(admin,'agendar',id=7,staff=[5,6],slot='2099-10-04T10:00',duration=120)
+            for client in [a,doctor,other]:
+                self.assertIn('RM7',view(client))
+                self.assertIn('120 min',view(client))
+            self.assertNotIn('RM7',view(b))
+            post(admin,'agendar',409,id=4,staff=6,slot='2099-10-04T11:45')
+            post(admin,'agendar',400,id=4,staff=6,slot='2099-10-04T12:00',duration=-1)
+            post(admin,'agendar',id=4,staff=6,slot='2099-10-04T12:00')
