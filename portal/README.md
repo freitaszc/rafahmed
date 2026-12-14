@@ -18,7 +18,7 @@ A inicialização pede senha e cria o primeiro administrador em instance/portal.
 1. Em /entrar, use o administrador de teste e cadastre duas instituições.
 2. Gere um convite de gestor para cada instituição e um de profissional. Em navegadores distintos, abra /ativar com cada código, e-mail e senha de teste. O código expira em 24 horas, fica armazenado apenas como resumo criptográfico e é invalidado ao uso. Não há envio externo.
 3. Como gestor, convide um participante e registre uma campanha. Como participante, solicite consulta. Confira que o gestor só vê os pedidos institucionais.
-4. Como administrador, atribua o pedido a um profissional. Confira a agenda e o acompanhamento do participante. O horário é o de Brasília. O bloqueio de duplicidade cobre o mesmo início, sem cálculo da duração.
+4. Como administrador, atribua o pedido a um profissional. Confira a agenda e o acompanhamento do participante. O horário é o de Brasília. A agenda verifica intervalos sobrepostos para cada profissional e para o participante em consultas.
 5. Teste desligamento e reativação. O vínculo anterior não recupera automaticamente a sessão. Confira o histórico de ativações, desligamentos e reativações.
 
 ## Limites
@@ -48,3 +48,19 @@ Em homologação restrita, configure PORTAL_DIRECTORY_URL com uma conexão Postg
     python -m flask --app portal.portal:create_app link-company 42 --kind Empresa
 
 A consulta é uma prévia. Valide nome e tipo antes de repetir com --apply. Para uma instituição local preexistente use também --existing com o ID local conferido. Não associe instituições apenas por semelhança de nome. É possível escolher Igreja explicitamente. O vínculo não modifica a tabela de origem nem importa colaboradores. Uma divergência exige revisão manual.
+
+## Agenda com duração e equipe
+
+Para uma base de homologação já existente, pare as gravações e execute
+`python -m flask --app portal:create_app upgrade-agenda` dentro da pasta portal
+com as variáveis da homologação. O comando cria somente a tabela booking e
+pode ser repetido. Em uma base vazia use init-portal. Não use o banco clínico.
+
+Cada atividade ocupa de 5 a 480 minutos. A sugestão inicial e a duração
+presumida para agendamentos anteriores são 60 minutos. Revise os horários
+anteriores antes de agendar. Horários contíguos são aceitos. Treinamentos
+permitem vários profissionais. Cada profissional selecionado vê a atividade
+na própria agenda. A atribuição não dispara avisos externos.
+
+Antes de liberar, rode a suíte sobre PostgreSQL descartável com PORTAL_TEST_URL.
+Valide a migração e duas reservas simultâneas em homologação restrita.
