@@ -14,16 +14,19 @@ from flask import Flask, request, g, session, abort, redirect, render_template, 
 from werkzeug.security import generate_password_hash, check_password_hash
 
 if __package__:
-    from . import directory, ambiente
+    from . import directory, ambiente, alerts
 else:
-    import directory, ambiente
+    import directory, ambiente, alerts
 
 PROGRAMS=('Comunhão','Servir','PastoreAR')
 def email_ready():
-    return bool(os.getenv('RAFAH_RESEND_KEY') and os.getenv('RAFAH_MAIL_FROM'))
+    return alerts.ready() or bool(os.getenv('RAFAH_RESEND_KEY') and os.getenv('RAFAH_MAIL_FROM'))
 
 def notify_office(ticket):
     # Only ticket identifiers go to the administrative inbox, never contact or health data.
+    if not (os.getenv('RAFAH_RESEND_KEY') and os.getenv('RAFAH_MAIL_FROM')):
+        return alerts.smtp(alerts.OFFICE,f'RAFAHMED | Solicitação RM{ticket}',
+            f'Novo pedido RM{ticket}. Consulte https://www.rafahmed.com.br/portal/#agenda')=='accepted'
     if not email_ready():
         return False
     conn=http.client.HTTPSConnection('api.resend.com',timeout=4)
@@ -72,6 +75,8 @@ CREATE TABLE IF NOT EXISTS history(id INTEGER PRIMARY KEY,actor INTEGER,event TE
 CREATE TABLE IF NOT EXISTS preference(ticket INTEGER PRIMARY KEY REFERENCES ticket(id),day TEXT NOT NULL,period TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS outbox(ticket INTEGER PRIMARY KEY REFERENCES ticket,sent TEXT);
 """
+
+SCHEMA+=alerts.DDL
 
 def db():
     return g.conn
@@ -240,8 +245,17 @@ def create_app(config=None):
             abort(400)
         return redirect(url_for('home'))
 
+    import threading
+    worker_lock=threading.Lock()
+    worker=None
     @app.before_request
     def prepare():
+        nonlocal worker
+        if pg and app.config.get('PORTAL_LIVE') and not app.testing:
+            with worker_lock:
+                if worker is None or not worker.is_alive():
+                    worker=threading.Thread(target=alerts.run,args=(connect,notify_office),daemon=True)
+                    worker.start()
         if request.endpoint=='static':
             return None
         if pg:
@@ -261,6 +275,9 @@ def create_app(config=None):
         if request.endpoint not in ('login','activate','static','recover') and not g.user:
             return redirect(url_for('login'))
 
+        if g.user and (not session.get('sid') or one('SELECT 1 FROM attempts WHERE keyhash=?','logout:'+digest(session['sid']))):
+            session.clear()
+            return redirect(url_for('login'))
         if session.get('practice'):
             if not g.user or g.user['role']!='admin':
                 session.clear()
@@ -291,8 +308,9 @@ def create_app(config=None):
 
     @app.after_request
     def protect(response):
-        response.headers.update({'Cache-Control':'no-store','Referrer-Policy':'no-referrer',
-          'Content-Security-Policy':"default-src 'self'; style-src 'self' 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"})
+        response.headers.update({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff',
+          'X-Frame-Options':'DENY','Permissions-Policy':'camera=(), microphone=(), geolocation=()','Referrer-Policy':'no-referrer',
+          'Content-Security-Policy':"default-src 'self'; object-src 'none'; style-src 'self' 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"})
         return response
 
     @app.teardown_request
@@ -310,7 +328,7 @@ def create_app(config=None):
                 db().commit()
                 session.clear()
                 session.permanent=True
-                session.update(uid=u['id'],version=u['version'])
+                session.update(uid=u['id'],version=u['version'],sid=secrets.token_hex(24))
                 return redirect(url_for('home'))
             db().commit()
             flash('Confira o e-mail e a senha ou verifique se o acesso está ativo.')
@@ -353,6 +371,10 @@ def create_app(config=None):
 
     @app.post('/sair')
     def logout():
+        if session.get('sid'):
+            db().execute('INSERT INTO attempts(keyhash,tries,started) VALUES(?,0,?) ON CONFLICT DO NOTHING',
+                         ('logout:'+digest(session['sid']),now()+1000))
+            db().commit()
         session.clear()
         return redirect(url_for('login'))
 
@@ -467,8 +489,11 @@ def create_app(config=None):
             recipients=db().execute("SELECT id,name,email FROM account WHERE org=? AND role='member' AND active=1 ORDER BY name,email",(u['org'],)).fetchall()
         if role=='member':
             referral=one("SELECT ref FROM referral WHERE member=? AND org=? AND created>?",u['id'],u['org'],now()-30*86400)
+        delivery={}
+        if role=='admin' and not session.get('practice'):
+            delivery={r['status']:r['n'] for r in db().execute('SELECT status,count(*) n FROM alerts WHERE expires>? GROUP BY status',(now()-86400*7,)).fetchall()}
         cards=contract_cards(orgs,tickets,today.date()) if role in ('admin','manager') else []
-        return render_template('portal.html',contracts=cards,limit_labels=LIMITS,recipients=recipients,referral=referral,refer_service=REFER_SERVICE,pending=pending,booked=booked,program=program,programs=PROGRAMS,queued=queued,
+        return render_template('portal.html',delivery=delivery,contracts=cards,limit_labels=LIMITS,recipients=recipients,referral=referral,refer_service=REFER_SERVICE,pending=pending,booked=booked,program=program,programs=PROGRAMS,queued=queued,
                                mail_ready=not session.get('practice') and email_ready(),local_now=today.strftime('%Y-%m-%d %H:%M'),team=team,contacts=contacts,notices=notices,mode='home' ,links=links,roles=ROLES,orgs=orgs,people=people,staff=staff,tickets=tickets,
                                events=events,activities=ACTIVITIES,consultations=PERSONAL,services=GROUP[:-len(CONSULTATIONS)]+('Solicitar consultas',REFER_SERVICE) if role=='manager' else PERSONAL,q=q)
 
@@ -659,10 +684,13 @@ def create_app(config=None):
                     "SELECT id FROM account WHERE org=? AND id=? AND active=1 AND role='member'",u['org'],member):
                     abort(403)
                 db().execute('DELETE FROM referral WHERE member=? AND created<=?',(member,now()-30*86400))
-                db().execute('INSERT INTO referral(member,org,sender,ref,created) VALUES(?,?,?,?,?) ON CONFLICT(member) DO NOTHING',
-                             (member,u['org'],u['id'],secrets.token_hex(16),now()))
+                ref=secrets.token_hex(16)
+                inserted=db().execute('INSERT INTO referral(member,org,sender,ref,created) VALUES(?,?,?,?,?) ON CONFLICT(member) DO NOTHING',
+                             (member,u['org'],u['id'],ref,now()))
+                if inserted.rowcount and not session.get('practice'):
+                    alerts.add(db(),'ref:'+ref,'referral',member)
                 db().commit()
-                flash('Encaminhamento registrado no portal do colaborador. Avise a pessoa para entrar e conferir. Não há envio automático de mensagem.')
+                flash('Encaminhamento registrado no portal do colaborador. Oriente a pessoa a consultar o portal. A entrega por e-mail depende do provedor.')
                 return redirect(url_for('home'))
             if role=='manager' and service=='Solicitar consultas':
                 specialty=required('specialty')
@@ -671,8 +699,7 @@ def create_app(config=None):
                 service='Consulta · '+specialty
             if service not in (GROUP if role=='manager' else PERSONAL):
                 abort(400)
-            tid=db().execute('INSERT INTO ticket(owner,org,kind,service) VALUES(?,?,?,?) RETURNING id',
-                (u['id'],u['org'],'institution' if role=='manager' else 'individual',service)).fetchone()[0]
+            topic=audience=minutes=clock=None
             day=request.form.get('day','')
             if role=='manager' and service not in ACTIVITIES:
                 day=''
@@ -694,8 +721,9 @@ def create_app(config=None):
                     abort(400)
                 if clock and day+'T'+clock<=datetime.now(ZoneInfo('America/Sao_Paulo')).strftime('%Y-%m-%dT%H:%M'):
                     abort(400)
-                db().execute('UPDATE ticket SET topic=?,audience=?,requested_minutes=?,requested_time=? WHERE id=?',
-                             (topic,audience,minutes,clock or None,tid))
+            tid=db().execute('''INSERT INTO ticket(owner,org,kind,service,topic,audience,requested_minutes,requested_time)
+                              VALUES(?,?,?,?,?,?,?,?) RETURNING id''',
+                (u['id'],u['org'],'institution' if role=='manager' else 'individual',service,topic,audience,minutes,clock or None)).fetchone()[0]
             if day:
                 try:
                     day=datetime.strptime(day,'%Y-%m-%d').date()
@@ -706,6 +734,10 @@ def create_app(config=None):
                     abort(400)
                 db().execute('INSERT INTO preference(ticket,day,period) VALUES(?,?,?)',(tid,day.isoformat(),period))
             db().execute('INSERT INTO outbox(ticket) VALUES(?)',(tid,))
+            if not session.get('practice'):
+                alerts.add(db(),f'receipt:{tid}','receipt',u['id'],tid)
+                if pg and app.config.get('PORTAL_LIVE') and not app.testing:
+                    alerts.add(db(),f'office:{tid}','office',ticket=tid)
         elif action=='avisar' and role=='admin':
             tid=request.form.get('id',type=int)
             if not one("SELECT ticket FROM outbox JOIN ticket ON ticket.id=outbox.ticket WHERE ticket.id=? AND sent IS NULL AND state='Recebido'",tid):
@@ -778,13 +810,18 @@ def create_app(config=None):
                 changed=0
             if not changed:
                 abort(409)
+            former=[r['staff'] for r in db().execute('SELECT staff FROM booking WHERE ticket=?',(tid,)).fetchall()]
             db().execute('DELETE FROM booking WHERE ticket=?',(tid,))
             for person in ids:
                 db().execute('INSERT INTO booking(ticket,staff,minutes) VALUES(?,?,?)',(tid,person,minutes))
         else:
             abort(403)
+        if action in ('agendar','reagendar','cancelar','concluir') and not session.get('practice'):
+            alerts.changed(db(),tid,action,former if action in ('agendar','reagendar') else ())
         db().commit()
-        if action in ('pedido','avisar'):
+        if action=='pedido' and pg and app.config.get('PORTAL_LIVE') and not app.testing:
+            flash(f'Pedido RM{tid} registrado. Acompanhe pelo painel.')
+        elif action in ('pedido','avisar'):
             sent=False if session.get('practice') else notify_office(tid)
             if sent:
                 db().execute('UPDATE outbox SET sent=? WHERE ticket=? AND sent IS NULL',(datetime.now(timezone.utc).isoformat(),tid))

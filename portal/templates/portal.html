@@ -132,7 +132,7 @@ body{margin:0;background:#f2f6f7;color:#153452;font-family:Arial,Helvetica,sans-
 {% else %}
 {% if session.practice %}<strong>Simulação ativa</strong> <a href="{{url_for('home')}}">Voltar aos perfis</a>{% endif %}
 {% if mode!="home" %}<header><img src="/static/images/logocompleta.svg" alt="RAFAHMED" width="140" height="140" style="display:block;margin:-25px 0">Portal institucional{% if g.user %}<a href="{{ request.script_root }}/recuperar">Redefinir senha</a><form action="{{ request.script_root }}/sair" method="post">{{token()}}<button>Sair</button></form>{% endif %}</header>{% endif %}
-<main><div class="notice">{% if config.PORTAL_LIVE %}Portal institucional · Acesso por convite. Não registre sintomas, diagnósticos ou documentos clínicos. Acompanhe seus pedidos pelo painel. Não há envio automático de e-mail.{% else %}Homologação privada. Use somente dados fictícios. Nenhum e-mail é enviado.{% endif %}</div>
+<main><div class="notice">{% if config.PORTAL_LIVE %}Portal institucional · Acesso por convite. Não registre sintomas, diagnósticos ou documentos clínicos. Acompanhe seus pedidos pelo painel. Os avisos por e-mail não incluem informações clínicas.{% else %}Homologação privada. Use somente dados fictícios. Nenhum e-mail é enviado.{% endif %}</div>
 {% for m in get_flashed_messages() %}<p role="status">{{m}}</p>{% endfor %}
 {% if mode=='error' %}<section><h2>{{ {400:'Confira os campos ou a validade do convite.',403:'Acesso não autorizado ou sessão expirada.',409:'Registro duplicado ou horário indisponível.'}[status] }}</h2><a href="{{ request.script_root }}/">Voltar</a></section>
 {% elif mode=='code' %}<section class="entry"><h2>Convite individual</h2><p>{{address}} · {{profile}}</p><p>Copie o código agora. Ele vale por 24 horas e só pode ser usado uma vez.</p><p><code>{{code}}</code></p><p>Abra <a href="{{ request.script_root }}/ativar">Ativar acesso</a> em outro navegador com o e-mail convidado.</p><a href="{{ request.script_root }}/">Voltar ao painel</a></section>
@@ -281,6 +281,9 @@ main>[role=status]{margin:0;padding:14px;background:#dbf3ec;text-align:center;fo
 {% if admin %}<div class="cgrid">{% for label in ['Vigente','Renovar em breve','Futuro','Encerrado','Sem vigência'] %}<div><strong>{{contracts|selectattr('status','equalto',label)|list|length}}</strong><small>{{label}}</small></div>{% endfor %}</div>{% endif %}
 {% for c in contracts if not admin or c.status=='Renovar em breve' %}<p><b>{{c.org.name}}</b> · {{c.status}}{% if c.start %} · {{c.start.strftime('%d/%m/%Y')}} até {{c.end.strftime('%d/%m/%Y')}}{% endif %}{% if c.status=='Renovar em breve' %} · Faltam {{c.remaining}} dia{{'s' if c.remaining!=1}}{% endif %}</p>{% endfor %}
 </section>{% endif %}
+{% if admin and not session.practice %}<section><h2>Avisos por e-mail</h2>
+<p>Na fila ou programados · {{delivery.get('pending',0)}} &nbsp; Aceitos pelo provedor · {{delivery.get('accepted',0)}} &nbsp; Falhas ou expirados · {{delivery.get('failed',0)+delivery.get('expired',0)}}</p>
+<small>A aceitação pelo provedor não confirma a entrega. Confira a agenda e os pedidos diretamente no portal.</small></section>{% endif %}
 <div class="bottomgrid"><section><div class="blockhead"><h2>Agenda</h2><a href="{{url_for('home',estado='Agendado')}}#agenda">Ver agenda</a></div>
 {% set upcoming=scheduled|selectattr('slot','ge',local_now)|list %}
 {% for t in upcoming[:4] %}<article><small>{{t.slot[8:10]}}/{{t.slot[5:7]}}/{{t.slot[:4]}} às {{t.slot[11:]}} · {{t.duration}} min</small><b>{{t.service}}</b><small>{{t.institution}} · {{t.professional}}</small></article>

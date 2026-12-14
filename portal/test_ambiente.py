@@ -18,7 +18,7 @@ class Ambiente(unittest.TestCase):
             c=app.test_client()
             def visit(uid,action=None,status=302,**data):
                 with c.session_transaction() as ses:
-                    ses.update(uid=uid,version=1,csrf='dummy')
+                    ses.update(uid=uid,version=1,sid='test-session',csrf='dummy')
                 if action:
                     r=c.post('/ambiente',data=dict(csrf='dummy',action=action,**data))
                     self.assertEqual(r.status_code,status)
