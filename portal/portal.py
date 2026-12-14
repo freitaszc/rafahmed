@@ -252,7 +252,20 @@ def create_app(config=None):
             tid=db().execute('INSERT INTO ticket(owner,org,kind,service) VALUES(?,?,?,?) RETURNING id',
                 (u['id'],u['org'],'institution' if role=='manager' else 'individual',service)).fetchone()[0]
             db().execute('INSERT INTO outbox(ticket) VALUES(?)',(tid,))
-        elif action=='agendar' and role=='admin':
+        elif action in ('cancelar','concluir') and role=='admin':
+            tid=required('id')
+            if not tid.isascii() or not tid.isdigit() or not 0<int(tid)<=2147483647:
+                abort(400)
+            ticket=one('SELECT * FROM ticket WHERE id=?',int(tid))
+            if not ticket or ticket['state'] not in ('Recebido','Agendado'):
+                abort(409)
+            if action=='concluir':
+                local=datetime.now(ZoneInfo('America/Sao_Paulo')).strftime('%Y-%m-%d %H:%M')
+                if ticket['state']!='Agendado' or ticket['slot']>local:
+                    abort(409)
+            state='Cancelado' if action=='cancelar' else 'Concluído'
+            db().execute('UPDATE ticket SET state=? WHERE id=?',(state,int(tid)))
+        elif action in ('agendar','reagendar') and role=='admin':
             try:
                 ids=list(dict.fromkeys(int(v) for v in request.form.getlist('staff')))
                 minutes=int(request.form.get('duration','60'))
@@ -262,7 +275,8 @@ def create_app(config=None):
             if (not ids or len(ids)>50 or not 5<=minutes<=480 or
                     any(not 0<n<=2147483647 for n in ids+[tid])):
                 abort(400)
-            ticket=one("SELECT * FROM ticket WHERE id=? AND state='Recebido'",tid)
+            previous='Agendado' if action=='reagendar' else 'Recebido'
+            ticket=one("SELECT * FROM ticket WHERE id=? AND state=?",tid,previous)
             if not ticket:
                 abort(409)
             if len(ids)>1 and ticket['service']!='Treinamento':
@@ -286,10 +300,10 @@ def create_app(config=None):
             marks=','.join('?' for _ in ids)
             conflicts=db().execute(f"""SELECT t.slot,coalesce(b.minutes,60) duration
                 FROM ticket t LEFT JOIN booking b ON t.id=b.ticket
-                WHERE t.state='Agendado' AND t.slot>=? AND t.slot<?
+                WHERE t.state='Agendado' AND t.id<>? AND t.slot>=? AND t.slot<?
                 AND (t.staff IN ({marks}) OR b.staff IN ({marks})
                   OR (t.owner=? AND t.kind='individual' AND ?='individual'))""",
-                ((slot-timedelta(hours=8)).strftime('%Y-%m-%d %H:%M'),end.strftime('%Y-%m-%d %H:%M'),
+                (tid,(slot-timedelta(hours=8)).strftime('%Y-%m-%d %H:%M'),end.strftime('%Y-%m-%d %H:%M'),
                  *ids,*ids,ticket['owner'],ticket['kind'])).fetchall()
             for existing in conflicts:
                 start=datetime.strptime(existing['slot'],'%Y-%m-%d %H:%M').replace(tzinfo=zone)
@@ -297,12 +311,13 @@ def create_app(config=None):
                     abort(409)
             try:
                 changed=db().execute("""UPDATE ticket SET staff=?,slot=?,state='Agendado'
-                WHERE id=? AND state='Recebido' AND owner IN (SELECT id FROM account WHERE active=1)""",
-                (staff,slot.strftime('%Y-%m-%d %H:%M'),required('id'))).rowcount
+                WHERE id=? AND state=? AND owner IN (SELECT id FROM account WHERE active=1)""",
+                (staff,slot.strftime('%Y-%m-%d %H:%M'),tid,previous)).rowcount
             except errors:
                 changed=0
             if not changed:
                 abort(409)
+            db().execute('DELETE FROM booking WHERE ticket=?',(tid,))
             for person in ids:
                 db().execute('INSERT INTO booking(ticket,staff,minutes) VALUES(?,?,?)',(tid,person,minutes))
         else:
