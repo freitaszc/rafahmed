@@ -28,3 +28,19 @@ class Integration(unittest.TestCase):
             with portal.test_request_context('/',environ_overrides={'SCRIPT_NAME':'/portal'}):
                 from flask import url_for
                 self.assertEqual(url_for('login'),'/portal/entrar')
+
+    def test_portal_database_unavailable(self):
+        import psycopg2
+        host=Flask('legacy')
+        host.add_url_rule('/login','login',lambda:'Original')
+        env={'PORTAL_SECRET':'z'*48,'RAFAH_PORTAL_STAGE':'1',
+             'PORTAL_DATABASE_URL':'postgresql://example.invalid/test'}
+        with patch.dict(os.environ,env), patch('psycopg2.connect',
+                side_effect=psycopg2.OperationalError('private diagnostic')):
+            mount(host)
+            client=host.test_client()
+            response=client.get('/portal/entrar')
+            self.assertEqual(response.status_code,503)
+            self.assertNotIn('private diagnostic',response.text)
+            self.assertEqual(response.headers['Cache-Control'],'no-store')
+            self.assertEqual(client.get('/login').text,'Original')
