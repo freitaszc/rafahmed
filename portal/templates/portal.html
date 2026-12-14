@@ -44,10 +44,52 @@ body{margin:0;background:#f2f6f7;color:#153452;font-family:Arial,Helvetica,sans-
 </style>
 {% endif %}
 {% if access %}
+{% set profiles={
+'participante':('Sou colaborador ou membro','Atendimento individual','Solicite atendimento, responda a questionários e acompanhe seus pedidos.','#11665d','#dbf3ea','M12 21C9 18 2 13 2 8A5.5 5.5 0 0 1 12 5A5.5 5.5 0 0 1 22 8C22 13 15 18 12 21ZM6 11H9L11 8L13 14L15 11H18'),
+'gestor':('Sou gestor','Gestão institucional','Organize campanhas, solicite atividades e consulte indicadores da instituição.','#235793','#e1ecff','M3 3V21H22M8 16V11M13 16V5M18 16V8'),
+'profissional':('Sou profissional','Área profissional','Confira sua agenda, os atendimentos e as atividades atribuídas a você.','#694788','#f1e7fa','M5 5H19Q21 5 21 7V19Q21 21 19 21H5Q3 21 3 19V7Q3 5 5 5ZM7 3V7M17 3V7M3 10H21M9 15L11 17L15 13'),
+'administracao':('Administração RAFAHMED','Administração RAFAHMED','Gerencie instituições, acessos, profissionais e solicitações da plataforma.','#a32647','#fce6ed','M12 2L21 6V11Q21 18 12 22Q3 18 3 11V6ZM8 12L11 15L16 9')
+} %}
+{% set selected=profiles.get(request.args.get('perfil')) if mode=='login' else none %}
+{% if mode=='login' and not selected and request.method=='GET' %}
+<style>
+.gateway{min-height:100svh;background:radial-gradient(ellipse at 0 0,#d4eee8,transparent 55%),radial-gradient(ellipse at 100% 90%,#f9e9e5,transparent 48%),#f3f7fb;display:grid;place-items:center;padding:32px 5vw}
+.gwrap{width:min(100%,1000px);min-width:0;text-align:center}
+.glogo{display:block;width:184px;height:184px;margin:-50px auto -42px}
+.gwrap h1{font-size:clamp(30px,4vw,44px);line-height:1.13;letter-spacing:-1.6px;margin-bottom:10px}
+.gwrap p{color:#486077;line-height:1.5}
+.gcards{display:grid;grid-template-columns:1fr 1fr;gap:18px;text-align:left;margin:30px auto}
+.gcard{display:grid;grid-template-columns:56px 1fr;gap:8px 20px;align-content:start;padding:26px;background:white;border-radius:23px;border:1px solid #dce6ec;box-shadow:0 9px 28px #15345209;text-decoration:none;color:#153452}
+.gcard:hover,.gcard:focus-visible{border-color:var(--ink);box-shadow:0 10px 28px #15345218}
+.gcard svg{background:var(--tint);color:var(--ink);padding:14px;width:56px;height:56px;border-radius:18px;grid-row:1/4}
+.gcard strong{font-size:21px;line-height:1.2;letter-spacing:-.55px}
+.gcard span{font-size:15px;line-height:1.45;color:#496077}
+.gcard b{font-size:14px;margin-top:7px;justify-self:start;background:var(--ink);color:white;padding:8px 22px;border-radius:24px}
+.ghelp{display:flex;justify-content:center;gap:12px 26px;flex-wrap:wrap;font-size:15px}
+.ghelp a,.switchProfile{color:#105d63;font-weight:600;text-underline-offset:4px}
+@media(max-width:830px){.gcards{grid-template-columns:1fr;gap:12px;margin:20px auto}.gwrap{max-width:535px}.gcard{padding:18px;grid-template-columns:40px 1fr;gap:5px 12px}.gcard svg{width:40px;height:40px;padding:9px;border-radius:12px}.gcard strong{font-size:18px}.gcard span{font-size:14px}.gcard b{padding:6px 18px;margin-top:3px}.glogo{width:150px;height:150px;margin:-46px auto -32px}}
+</style>
+<main class="gateway"><div class="gwrap">
+<img class="glogo" src="/static/images/logocompleta.svg" alt="RAFAHMED">
+<h1>Como você quer acessar o portal?</h1>
+<p>Escolha seu perfil para entrar com o e-mail cadastrado.</p>
+{{token()}}
+{% for m in get_flashed_messages() %}<p role="status">{{m}}</p>{% endfor %}
+{% if not config.PORTAL_LIVE %}<small>Homologação privada. Use somente dados fictícios.</small>{% endif %}
+<div class="gcards">
+{% for key,v in profiles.items() %}
+<a class="gcard" style="--ink:{{v[3]}};--tint:{{v[4]}}" href="{{url_for('login',perfil=key)}}" aria-label="Acessar {{v[1]}}">
+<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="{{v[5]}}"/></svg>
+<strong>{{v[0]}}</strong><span>{{v[2]}}</span><b>Acessar</b></a>
+{% endfor %}
+</div>
+<div class="ghelp"><a href="{{request.script_root}}/ativar">Ativar meu acesso</a><a href="{{request.script_root}}/recuperar">Esqueci minha senha</a><a href="/">Voltar ao site</a></div>
+</div></main>
+{% else %}
 <main class="access"><div class="shell">
 <aside class="scenery">
 <div class="brand"><img src="/static/images/logocompleta.svg" alt="RAFAHMED" width="178" height="178"></div>
-<h2>Um espaço<br>para cuidar<br>de você.</h2><p>Solicite atendimento e acompanhe seus horários em um só lugar.</p>
+<h2>Um espaço<br>para cuidar<br>de você.</h2><p>{{selected[2] if selected else 'Solicite atendimento e acompanhe seus horários em um só lugar.'}}</p>
 <svg class="art" viewBox="0 0 480 360" preserveAspectRatio="none" aria-hidden="true">
 <defs><linearGradient id="sun" x2="0" y2="1"><stop stop-color="#ffc27e"/><stop offset="1" stop-color="#ffe8ab"/></linearGradient>
 <linearGradient id="river" x2=".2" y2="1"><stop stop-color="#fff1c7"/><stop offset="1" stop-color="#79c9c0"/></linearGradient>
@@ -78,7 +120,7 @@ body{margin:0;background:#f2f6f7;color:#153452;font-family:Arial,Helvetica,sans-
 <p>Ao salvar, todas as sessões da conta serão encerradas e os convites pendentes que você emitiu perderão a validade.</p>
 <button class="primary">Salvar nova senha</button></form><br>
 <a href="{{ request.script_root }}/{{ '' if g.user else 'entrar' }}">Voltar</a>{% else %}
-<h1>{{'Acesse seu portal' if mode=='login' else 'Ative seu acesso'}}</h1>
+{% if selected %}<h1>{{selected[1]}}</h1><a href="{{url_for('login')}}">Trocar perfil</a>{% else %}<h1>{{'Acesse seu portal' if mode=='login' else 'Ative seu acesso'}}</h1>{% endif %}
 <p>{{'Entre com o e-mail cadastrado e sua senha.' if mode=='login' else 'Use o código do convite e o mesmo e-mail que recebeu a mensagem.'}}</p>
 <form method="post">{{token()}}
 {% if mode=='activate' %}<label>Código de ativação<input type="password" autocomplete="off" name="code" required></label><label>Nome<input name="name" maxlength="100" required></label>{% endif %}
@@ -86,6 +128,7 @@ body{margin:0;background:#f2f6f7;color:#153452;font-family:Arial,Helvetica,sans-
 <button class="primary">{{'Entrar' if mode=='login' else 'Ativar cadastro'}}</button></form>
 {% if mode=='login' %}<a class="help" href="{{ request.script_root }}/recuperar">Esqueci minha senha</a><p class="first">Recebeu um convite?<a href="{{ request.script_root }}/ativar">Ativar meu acesso</a></p>{% else %}<a class="help" href="{{ request.script_root }}/entrar">Voltar ao login</a>{% endif %}
 {% endif %}</section></div></main>
+{% endif %}
 {% else %}
 {% if mode!="home" %}<header><img src="/static/images/logocompleta.svg" alt="RAFAHMED" width="140" height="140" style="display:block;margin:-25px 0">Portal institucional{% if g.user %}<a href="{{ request.script_root }}/recuperar">Redefinir senha</a><form action="{{ request.script_root }}/sair" method="post">{{token()}}<button>Sair</button></form>{% endif %}</header>{% endif %}
 <main><div class="notice">{% if config.PORTAL_LIVE %}Portal institucional · Acesso por convite. Não registre sintomas, diagnósticos ou documentos clínicos. Acompanhe seus pedidos pelo painel. Não há envio automático de e-mail.{% else %}Homologação privada. Use somente dados fictícios. Nenhum e-mail é enviado.{% endif %}</div>
