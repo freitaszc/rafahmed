@@ -86,19 +86,139 @@ body{margin:0;background:#f2f6f7;color:#153452;font-family:Arial,Helvetica,sans-
 {% if mode=='login' %}<a class="help" href="{{ request.script_root }}/recuperar">Esqueci minha senha</a><p class="first">Recebeu um convite?<a href="{{ request.script_root }}/ativar">Ativar meu acesso</a></p>{% else %}<a class="help" href="{{ request.script_root }}/entrar">Voltar ao login</a>{% endif %}
 {% endif %}</section></div></main>
 {% else %}
-<header><img src="/static/images/logocompleta.svg" alt="RAFAHMED" width="140" height="140" style="display:block;margin:-25px 0">Portal institucional{% if g.user %}<a href="{{ request.script_root }}/recuperar">Redefinir senha</a><form action="{{ request.script_root }}/sair" method="post">{{token()}}<button>Sair</button></form>{% endif %}</header>
+{% if mode!="home" %}<header><img src="/static/images/logocompleta.svg" alt="RAFAHMED" width="140" height="140" style="display:block;margin:-25px 0">Portal institucional{% if g.user %}<a href="{{ request.script_root }}/recuperar">Redefinir senha</a><form action="{{ request.script_root }}/sair" method="post">{{token()}}<button>Sair</button></form>{% endif %}</header>{% endif %}
 <main><div class="notice">{% if config.PORTAL_LIVE %}Portal institucional · Acesso por convite. Não registre sintomas, diagnósticos ou documentos clínicos. Acompanhe seus pedidos pelo painel. Não há envio automático de e-mail.{% else %}Homologação privada. Use somente dados fictícios. Nenhum e-mail é enviado.{% endif %}</div>
 {% for m in get_flashed_messages() %}<p role="status">{{m}}</p>{% endfor %}
 {% if mode=='error' %}<section><h2>{{ {400:'Confira os campos ou a validade do convite.',403:'Acesso não autorizado ou sessão expirada.',409:'Registro duplicado ou horário indisponível.'}[status] }}</h2><a href="{{ request.script_root }}/">Voltar</a></section>
 {% elif mode=='code' %}<section class="entry"><h2>Convite individual</h2><p>Copie o código agora. Ele vale por 24 horas e só pode ser usado uma vez.</p><p><code>{{code}}</code></p><p>Abra <a href="{{ request.script_root }}/ativar">Ativar acesso</a> em outro navegador com o e-mail convidado.</p><a href="{{ request.script_root }}/">Voltar ao painel</a></section>
 {% else %}
 {% set role=g.user.role %}
-{% if member %}<div class="welcome"><div class="eyebrow">Área do participante</div><h1>Olá, {{g.user.name}}</h1><p>Escolha o atendimento que deseja solicitar. A confirmação do horário aparecerá em Solicitações.</p></div>{% else %}<small>{{roles[role]}}{% if role=='manager' %} · {{orgs[0].name}}{% endif %}</small><h1>Olá, {{g.user.name}}</h1>
-{% endif %}
-{% if role=='manager' %}<nav><a href="{{url_for('indicators')}}">Indicadores e relatório</a><a href="#agenda">Solicitações e agenda</a><a href="#pessoas">Cadastros</a></nav>{% endif %}
-{% if role=='admin' %}<nav aria-label="Atalhos"><a href="{{url_for('indicators')}}">Indicadores</a><a href="#equipe">Equipe</a><a href="#instituicoes">Instituições</a><a href="#convites">Convidar pessoa</a><a href="#pessoas">Cadastros</a><a href="#agenda">Solicitações e agenda ({{tickets|length}})</a></nav>{% endif %}
-<div class="grid"><div>
-{% if role in ['manager','member'] %}<section><h2>{{'Pedido institucional' if role=='manager' else 'Solicitar atendimento'}}</h2>
+{% set manage=role in ('admin','manager') %}
+{% set admin=role=='admin' %}
+{% set menu=[('inicio','Visão geral','home'),('agenda','Minha agenda' if role=='staff' else 'Solicitações','calendar')] %}
+{% if role in ('member','manager') %}{% set menu=menu+[('pedido','Novo pedido','plus')] %}{% endif %}
+{% if admin %}{% set menu=menu+[('instituicoes','Instituições','building'),('equipe','Equipe','team')] %}{% endif %}
+{% if manage %}{% set menu=menu+[('pessoas','Cadastros','person'),('convites','Convidar pessoa','invite'),('historico','Histórico','clock')] %}{% endif %}
+{% set icons={'home':'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z','calendar':'M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2 M7 3v4m10-4v4M3 10h18M7 14h2m3 0h2m-7 3h2','team':'M15 21v-2a6 5 0 0 0-12 0v2M13 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M17 4q6 3 0 7m1 4q4 1 3 6','person':'M4 21a8 7 0 0 1 16 0M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0','invite':'M3 21a7 7 0 0 1 14 0M14 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M20 7v6m-3-3h6','building':'M2 21h20M5 21V3h11v18m0-12h4v12M9 7h3m-3 4h3m-3 4h3','clock':'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 6v6l4 2','chart':'M3 3v18h18M8 16v-5m5 5V5m5 11V8','plus':'M12 4v16M4 12h16','done':'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M7 12l3 3 7-7','inbox':'M3 13l4-9h10l4 9v7H3zM3 13h5l2 3h4l2-3h5','lock':'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 14v3'} %}
+{% macro ico(key) %}<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{icons[key]}}"/></svg>{% endmacro %}
+<style>
+body{margin:0;background:#f3f6f9;color:#172f49;font:15px/1.5 system-ui,sans-serif}
+body>header{display:none}body>main{padding:0}main>.notice{display:none}
+.desk{display:grid;grid-template-columns:238px minmax(0,1fr);min-height:100vh}
+.rail{background:white;padding:0 18px 24px;border-right:1px solid #e3e9ef}
+.rail>img{display:block;width:150px;margin:-17px auto -8px}
+.rail nav,.shortcuts{display:grid;gap:6px}
+.desk a{text-decoration:none}.desk a:hover{text-decoration:underline}
+.rail a,.shortcuts a{display:flex;align-items:center;gap:13px;color:#455e75;padding:12px 16px;border-radius:12px;background:transparent;font-weight:550;font-size:14px}
+.rail a:hover,.shortcuts a:hover{background:#edf6f5;text-decoration:none}
+.rail a.active,.desk .action{background:#105d63;color:white;box-shadow:0 4px 9px #115c6214}
+.rail a.active:hover,.desk .action:hover{background:#0b5056}
+.desk svg{flex:none}.kicker{font-size:11px;font-weight:750;text-transform:uppercase;letter-spacing:1.6px;color:#587187}
+.rail .kicker{padding:10px 15px}.work{min-width:0}
+.topline{display:flex;align-items:center;gap:13px;background:#fff;padding:17px 4%;border-bottom:1px solid #e1e8ed}
+.topline strong{margin-right:auto}.topline a{font-size:13px;color:#425b70}
+.topline button{background:#f0f4f7;color:#304d69;padding:8px 14px}.topline button:hover{background:#deebf1}
+.avatar{display:grid;place-items:center;border-radius:50%;width:36px;height:36px;background:#fae8eb;color:#a91f42;font-weight:750}
+.canvas{max-width:1270px;padding:26px 4% 38px;margin:auto;overflow-wrap:anywhere}
+.canvas section{padding:24px;border:1px solid #e4eaf0;border-radius:19px;box-shadow:0 4px 10px #1b3a5c04}
+.canvas h2{font-size:18px;letter-spacing:-.3px}.canvas small{font-size:13px}.canvas label{font-weight:600}
+.canvas input,.canvas select{border-color:#ccd9e2;background:#f9fbfc;padding:12px;font-size:16px}
+.canvas button{background:#105d63}.canvas button:hover{background:#0a4751}
+.canvas .primary,.desk .action{display:inline-flex;align-items:center;gap:9px;padding:12px 18px;background:#b51f42;color:white;border-radius:12px;font-weight:650;font-size:14px}
+.canvas .primary:hover,.desk .action:hover{background:#931535;text-decoration:none}
+.canvas .hero{position:relative;background:linear-gradient(110deg,#d8efec,#e6f3ef 52%,#fff0db);padding:30px 36% 30px 30px;isolation:isolate;overflow:hidden;border:none}
+.hero .art{position:absolute;z-index:-1;right:0;bottom:0;width:43%;height:100%;mask-image:linear-gradient(90deg,transparent,#000 45%)}
+.hero h1{font:normal clamp(32px,3vw,46px)/1.12 Georgia,serif;letter-spacing:-1px;margin:10px 0}
+.hero p{color:#365965;margin:0 0 20px;max-width:470px}.hero .kicker{color:#18615e}
+.numbers{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:0 0 22px}
+.numbers a{padding:18px;background:white;border:1px solid #e3eaf0;border-radius:17px;color:#19354f;display:grid;grid-template-columns:1fr auto;align-items:center;gap:5px;font-size:14px}
+.numbers a:hover{border-color:#7fa9af;text-decoration:none;box-shadow:0 5px 14px #103a5010}
+.numbers b{font-size:30px;letter-spacing:-1px}.numbers span{grid-column:1/-1;color:#50657a;font-weight:500}
+.numbers i,.shortcuts i,.empty i{display:grid;place-items:center;background:#fff0da;color:#985515;width:40px;height:40px;border-radius:13px}
+.numbers a:nth-child(2) i,.shortcuts i{background:#e7effb;color:#355b98}
+.numbers a:nth-child(3) i,.empty i{background:#daf3ea;color:#106960}
+.numbers a:nth-child(4) i{background:#f2eafb;color:#775291}
+.bottomgrid{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(260px,1fr);gap:20px}
+.shortcuts a{padding:7px 0;gap:12px}.shortcuts i{width:34px;height:34px;border-radius:10px}
+.empty{text-align:center;padding:24px 0 8px}.empty i{margin:0 auto 12px;width:52px;height:52px;border-radius:50%}
+.empty small{margin:6px auto;max-width:320px}
+.blockhead{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.blockhead a{color:#0c686a;font-size:13px}
+.canvas .note{font-size:13px;color:#52687b;display:flex;gap:10px;align-items:flex-start;margin:8px 0}
+.canvas article,.canvas details{padding:16px 0}.canvas summary{color:#175269}
+.canvas .pill{display:inline-block;background:#eaf3f6;color:#28586d;padding:5px 10px;border-radius:14px;margin:0 0 8px;font-weight:650}
+.canvas .received{color:#8c4b07;background:#fff1db}.canvas .complete{background:#e0f4eb;color:#136653}
+.canvas .tabs{gap:6px}.tabs a{font-size:13px;color:#466177;background:#edf2f7;padding:8px 12px}.tabs a.chosen{background:#155d64;color:#fff}
+.workspacegrid,.workspacegrid>div{display:contents}
+.workspacegrid section{display:none}
+{% for key in ['equipe','instituicoes','convites','pessoas','historico','pedido','agenda'] %}
+.workspacegrid section#{{key}}:target{display:block}
+{% endfor %}
+.canvas:has(.workspacegrid section:target) .overview{display:none}
+.canvas:has(#instituicoes:target) #nova{display:block}
+.desk:has(section:target) .rail a.active{background:none;color:#455e75;box-shadow:none}
+{% for key,label,icon in menu %}.desk:has(#{{key}}:target) .rail a[href$="#{{key}}"]{background:#105d63;color:white}{% endfor %}
+.canvas:has(section:target) .overview,.canvas:has(section:target) .workspacegrid section:not(:target):not(#nova){display:none}
+.canvas .workspacegrid section:target{scroll-margin-top:110px}
+main>[role=status]{margin:0;padding:14px;background:#dbf3ec;text-align:center;font-weight:650}
+:focus-visible{outline:3px solid #25a6aa;outline-offset:3px}
+@supports not selector(:has(*)){.workspacegrid section{display:block}}
+@media(max-width:1120px){.desk{grid-template-columns:204px minmax(0,1fr)}.rail{padding:0 10px}.numbers{gap:10px}.numbers a{padding:13px}.bottomgrid{grid-template-columns:1fr 1fr}}
+@media(max-width:920px){.desk{display:block}.rail{padding:0 4%;border-bottom:1px solid #e3e9ef}.rail>img{margin:-20px 0 -17px;width:116px}.rail .kicker{display:none}.rail nav{display:flex;flex-wrap:nowrap;overflow:auto;margin:0;padding:5px 0 12px}.rail a{white-space:nowrap;padding:10px 12px;gap:7px}.topline{padding:12px 4%}.topline strong{font-size:13px}.avatar{display:none}.canvas{padding-top:16px}.canvas section{padding:18px}.canvas .hero{padding:23px 32% 23px 20px}}
+@media(max-width:680px){.numbers{grid-template-columns:1fr 1fr}.bottomgrid{display:block}.numbers span{font-size:13px}.numbers b{font-size:25px}.canvas .hero{padding:20px 18px 104px}.hero .art{width:100%;height:100px;mask-image:linear-gradient(transparent,#000 45%)}.hero p{margin-bottom:14px;font-size:14px}.topline{gap:9px}.topline strong{font-size:12px}.canvas .hero .action{position:relative;z-index:1}.canvas input,.canvas select{min-width:0}.topline button{font-size:12px}.topline a{font-size:12px}}
+@media(max-width:920px){.rail nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));overflow:visible;gap:5px}.rail a{white-space:normal;text-align:center;flex-direction:column;gap:4px;padding:8px 1px;font-size:12px;justify-content:center;overflow-wrap:anywhere}.rail a svg{width:18px;height:18px}.rail>img{margin:-18px auto;width:110px}.canvas .workspacegrid section:target{scroll-margin-top:300px}}
+@media(max-width:420px){.rail a{font-size:11px;letter-spacing:-.2px}}
+</style>
+<div class="desk" id="inicio"><aside class="rail">
+<img src="/static/images/logocompleta.svg" alt="RAFAHMED">
+<div class="kicker">Portal institucional</div><nav aria-label="Menu do portal">
+{% for key,label,icon in menu %}<a href="{{url_for('home') if key=='agenda' and request.args.get('estado') else ''}}#{{key}}" {% if key=='inicio' %}class="active"{% endif %}>{{ico(icon)}}{{label}}</a>{% endfor %}
+{% if manage %}<a href="{{url_for('indicators')}}">{{ico('chart')}}Indicadores</a>{% endif %}
+</nav></aside>
+<div class="work"><div class="topline"><strong>{{roles[role]}}{% if role=='manager' %} · {{orgs[0].name}}{% endif %}</strong>
+<a href="{{url_for('recover')}}">Redefinir senha</a><span class="avatar">{{g.user.name[:1]|upper}}</span><form method="post" action="{{url_for('logout')}}">{{token()}}<button>Sair</button></form></div>
+<div class="canvas">
+{% if not config.PORTAL_LIVE %}<p>Homologação privada. Use somente dados fictícios.</p>{% endif %}
+{% set waiting=tickets|selectattr('state','equalto','Recebido')|list %}
+{% set scheduled=tickets|selectattr('state','equalto','Agendado')|sort(attribute='slot') %}
+{% set finished=tickets|selectattr('state','equalto','Concluído')|list %}
+<div class="overview">
+<section class="hero">
+<svg class="art" viewBox="0 0 480 360" preserveAspectRatio="none" aria-hidden="true">
+<defs><linearGradient id="sun" x2="0" y2="1"><stop stop-color="#ffc27e"/><stop offset="1" stop-color="#ffe8ab"/></linearGradient>
+<linearGradient id="river" x2=".2" y2="1"><stop stop-color="#fff1c7"/><stop offset="1" stop-color="#79c9c0"/></linearGradient>
+<g id="tree" fill="#103d50"><path d="M-1 0L0-106L2 0Z"/><path d="M0-120L-10-87L-4-90L-16-66L-7-70L-20-43L-9-48L-24-20Q0-10 23-20L9-49L19-44L7-72L15-66L4-91L10-87Z"/></g></defs>
+<circle cx="307" cy="111" r="95" fill="#fff2d4" opacity=".55"/><circle cx="307" cy="111" r="69" fill="url(#sun)"/>
+<path d="M98 62q9-4 18 6q7-13 18-11M144 39q8-2 13 5q6-10 13-8M180 69q5-2 10 4q5-7 11-6" fill="none" stroke="#366472" stroke-width="2.5" stroke-linecap="round"/>
+<path fill="#9ac9bf" d="M0 100Q50 67 92 92T179 115Q210 87 249 113T336 112Q410 53 480 80V360H0Z"/>
+<path fill="#579e9e" d="M0 81Q71 91 155 139T300 147Q379 131 480 99V360H0Z"/>
+<path fill="#287b83" d="M0 132Q55 118 124 153T300 173Q362 150 480 141V360H0Z"/>
+<path fill="url(#river)" d="M0 178H480V360H0Z"/>
+<path stroke="#fff4cc" stroke-linecap="round" stroke-width="3" d="M273 184h51m-68 8h53m-28 9h58m-85 9h43m-66 16h73"/>
+<path fill="#175666" d="M0 143Q80 157 130 191L241 208Q118 222 0 259ZM480 143Q440 173 340 195Q433 204 480 224Z"/>
+<path fill="#236977" d="M480 220Q430 210 324 235T220 252Q389 252 480 341Z"/>
+<path fill="#103d50" d="M0 228Q65 222 152 262T326 305Q215 312 150 360H0ZM480 243Q384 262 309 276Q390 314 418 360H480Z"/>
+<use href="#tree" transform="translate(52 251) scale(1.35)"/><use href="#tree" transform="translate(100 275) scale(.94)"/><use href="#tree" transform="translate(137 285) scale(.58)"/><use href="#tree" transform="translate(440 293) scale(1.25)"/><use href="#tree" transform="translate(399 286) scale(.68)"/>
+</svg>
+<div class="kicker">{{'Painel administrativo' if admin else 'Área do gestor' if manage else 'Área do participante' if member else 'Área profissional'}}</div>
+<h1>Olá, {{g.user.name}}</h1>
+<p>{{'Organize a agenda, acompanhe pedidos e gerencie a equipe e as instituições.' if admin else 'Acompanhe os pedidos da sua instituição e planeje as próximas atividades.' if manage else 'Solicite atendimento e acompanhe a confirmação dos seus horários.' if member else 'Consulte as atividades atribuídas a você e confira os horários de Brasília.'}}</p>
+{% if admin %}<a class="action" href="#instituicoes">{{ico('plus')}}Nova instituição</a>{% elif role=='staff' %}<a class="action" href="{{url_for('home')}}#agenda">{{ico('calendar')}}Minha agenda</a>{% else %}<a class="action" href="#pedido">{{ico('plus')}}{{'Solicitar atendimento' if member else 'Novo pedido'}}</a>{% endif %}
+</section>
+<div class="numbers">
+{% for title,value,icon,link in [('Aguardando agenda',waiting|length,'inbox','Recebido'),('Agendados',scheduled|length,'calendar','Agendado'),('Concluídos',finished|length,'done','Concluído'),('Todos os pedidos',tickets|length,'chart','')] %}
+<a href="{{url_for('home',estado=link)}}#agenda"><b>{{value}}</b><i>{{ico(icon)}}</i><span>{{title}}</span></a>{% endfor %}
+</div>
+<div class="bottomgrid"><section><div class="blockhead"><h2>Agenda</h2><a href="{{url_for('home',estado='Agendado')}}#agenda">Ver agenda</a></div>
+{% for t in scheduled[:4] %}<article><small>{{t.slot[8:10]}}/{{t.slot[5:7]}}/{{t.slot[:4]}} às {{t.slot[11:]}} · {{t.duration}} min</small><b>{{t.service}}</b><small>{{t.institution}} · {{t.professional}}</small></article>
+{% else %}<div class="empty"><i>{{ico('calendar')}}</i><b>Agenda livre</b><small>Os horários confirmados aparecerão aqui.</small></div>{% endfor %}
+</section><section><h2>Acesso rápido</h2><div class="shortcuts">
+{% for key,label,icon in menu if key in ['equipe','convites','pessoas','pedido','agenda'] %}<a href="{{url_for('home') if key=='agenda' and request.args.get('estado') else ''}}#{{key}}"><i>{{ico(icon)}}</i>{{label}}</a>{% endfor %}
+{% if manage %}<a href="{{url_for('indicators')}}"><i>{{ico('chart')}}</i>Indicadores e relatório</a>{% endif %}
+</div></section></div>
+</div>
+<div class="workspacegrid"><div>
+{% if role in ['manager','member'] %}<section id="pedido"><h2>{{'Pedido institucional' if role=='manager' else 'Solicitar atendimento'}}</h2>
 <form action="{{ request.script_root }}/pedido" method="post">{{token()}}<label>Serviço<select name="service">{% for s in services %}<option>{{s}}</option>{% endfor %}</select></label><button class="primary">Registrar pedido</button></form><small>Aguarde a confirmação do horário pela RAFAHMED.</small></section>{% endif %}
 {% if role=='admin' %}
 <section id="equipe"><h2>Equipe RAFAHMED</h2>
@@ -114,34 +234,39 @@ body{margin:0;background:#f2f6f7;color:#153452;font-family:Arial,Helvetica,sans-
 <label>Conta profissional<select name="staff"><option value="">Sem vínculo</option>
 {% for a in staff %}<option value="{{a.id}}" {% if c and a.id==c.staff %}selected{% endif %}>{{a.name}} · {{a.email}}</option>{% endfor %}</select></label>
 <button class="primary">Salvar contato</button></form></details>{% endfor %}</section>
-<section id="instituicoes"><details><summary>Instituições e vínculos ({{links|length}})</summary>
+<section id="instituicoes"><details open><summary>Instituições e vínculos ({{links|length}})</summary>
 {% for l in links %}<article><b>{{l.name}}</b><small>{{l.kind}} · Código local {{l.id}}</small>
 {% if l.company %}Diretório vinculado · {{l.company}}{% else %}Cadastro local{% endif %}
-<br><a href="{{request.script_root}}/?org={{l.id}}">Ver cadastros</a> · <a href="{{url_for('indicators',org=l.id)}}">Indicadores</a></article>{% endfor %}</details></section>
-<section><h2>Nova instituição</h2><form action="{{ request.script_root }}/instituicao" method="post">{{token()}}<label>Nome<input name="name" required></label><label>Tipo<select name="kind"><option>Empresa</option><option>Igreja</option></select></label><button>Salvar instituição</button></form></section>{% endif %}
+<br><a href="{{request.script_root}}/?org={{l.id}}#pessoas">Ver cadastros</a> · <a href="{{url_for('indicators',org=l.id)}}">Indicadores</a></article>{% endfor %}</details></section>
+<section id="nova"><h2>Nova instituição</h2><form action="{{ request.script_root }}/instituicao" method="post">{{token()}}<label>Nome<input name="name" required></label><label>Tipo<select name="kind"><option>Empresa</option><option>Igreja</option></select></label><button>Salvar instituição</button></form></section>{% endif %}
 {% if role in ['admin','manager'] %}<section id="convites"><h2>Convidar pessoa</h2><form action="{{ request.script_root }}/convidar" method="post">{{token()}}
 {% if role=='admin' %}<label>Perfil<select name="role"><option value="manager">Gestor da instituição</option><option value="member">Colaborador ou membro</option><option value="staff">Profissional RAFAHMED</option></select></label>{{orgselect()}}<small>O profissional da RAFAHMED atende os pedidos que lhe forem atribuídos.</small>{% else %}<p>O participante ficará vinculado a {{orgs[0].name}}.</p>{% endif %}
 <label>E-mail individual<input name="email" type="email" required></label><button class="primary">Gerar convite</button></form></section>
-<section><details><summary>Histórico de acessos</summary>{% for e in events %}<article>{{e.event}} · {{e.target}}<small>{{e.actor}} · {{e.created}} UTC</small></article>{% else %}Sem alterações.{% endfor %}</details></section>
-{% elif role=='staff' %}<section><h2>Agenda profissional</h2>Somente atividades atribuídas a você. Horário de Brasília.</section>{% endif %}
+<section id="historico"><details open><summary>Histórico de acessos</summary>{% for e in events %}<article>{{e.event}} · {{e.target}}<small>{{e.actor}} · {{e.created}} UTC</small></article>{% else %}Sem alterações.{% endfor %}</details></section>
+{% endif %}
 </div><div>
 {% if role in ['admin','manager'] %}
-<section id="pessoas"><h2>Cadastros</h2><form method="get"><label>Buscar pessoa<input type="search" name="q" value="{{q}}" placeholder="Nome, e-mail ou instituição"></label>{% if role=='admin' %}{{orgselect()}}{% endif %}<button>Pesquisar</button></form>
+<section id="pessoas"><h2>Cadastros</h2><form method="get" action="{{url_for('home')}}#pessoas"><label>Buscar pessoa<input type="search" name="q" value="{{q}}" placeholder="Nome, e-mail ou instituição"></label>{% if role=='admin' %}{{orgselect()}}{% endif %}<button>Pesquisar</button></form>
 <small>Até 200 resultados. Refine a busca por nome ou e-mail.</small>
 {% for a in people %}<article class="row"><div><b>{{a.name}}</b> · {{a.institution or 'RAFAHMED'}}<small>{{a.email}} · {{roles[a.role]}} · {{'Ativo' if a.active else 'Inativo'}}</small></div>
 {% if a.role!='admin' %}<form method="post" action="{{ request.script_root }}/situacao">{{token()}}<input name="id" type="hidden" value="{{a.id}}"><button>{{'Desligar' if a.active else 'Reativar'}}</button></form>{% endif %}</article>{% else %}<p>Nenhum cadastro encontrado.</p>{% endfor %}</section>
 {% endif %}
 <section id="agenda"><h2>{{'Minha agenda' if role=='staff' else 'Solicitações'}} ({{tickets|length}})</h2>
-{% for t in tickets %}<article><small>RM{{t.id}} · {{t.state}}</small><b>{{t.service}}</b><p>{{t.institution}}{% if role in ['admin','staff'] %} · {{t.requester}}{% endif %}</p>
-{% if t.slot %}{{t.slot}} · Brasília · {{t.duration}} min · {{t.professional}}{% for person in team.get(t.id,[]) %}, {{person}}{% endfor %}{% endif %}
+{% set states=['Recebido','Agendado','Concluído','Cancelado'] %}
+{% set pick=request.args.get('estado') if request.args.get('estado') in states else '' %}
+<small>Horário de Brasília.{% if role=='staff' %} Somente atividades atribuídas a você.{% endif %}</small>
+<nav class="tabs" aria-label="Filtrar solicitações">{% for state in ['']+states %}<a class="{{'chosen' if state==pick}}" href="{{url_for('home',estado=state)}}#agenda">{{state or 'Todos'}}</a>{% endfor %}</nav>
+{% for t in (scheduled if pick=='Agendado' else tickets) if not pick or t.state==pick %}<article><small class="pill {{'received' if t.state=='Recebido' else 'complete' if t.state=='Concluído'}}">RM{{t.id}} · {{t.state}}</small><br><b>{{t.service}}</b><p>{{t.institution}}{% if role in ['admin','staff'] %} · {{t.requester}}{% endif %}</p>
+{% if t.slot %}{{t.slot[8:10]}}/{{t.slot[5:7]}}/{{t.slot[:4]}} às {{t.slot[11:]}} · Brasília · {{t.duration}} min · {{t.professional}}{% for person in team.get(t.id,[]) %}, {{person}}{% endfor %}{% endif %}
 {% if role=='admin' and notices.get(t.id) %}<p><small>Confira o destinatário e confirme o envio no WhatsApp.</small></p>
 {% for name,last,url in notices[t.id] %}<p><a class="zap" href="{{url}}" target="_blank" rel="noopener noreferrer">Abrir WhatsApp de {{name}} · {{last}}</a></p>{% endfor %}{% endif %}
 {% if role=='admin' and t.state in ('Recebido','Agendado') %}
-{% if t.slot %}<details><summary>Reagendar e definir a equipe</summary>{% endif %}
+<details><summary>{{'Reagendar e definir a equipe' if t.slot else 'Definir horário e profissional'}}</summary>
 <form method="post" action="{{ request.script_root }}/{{'reagendar' if t.slot else 'agendar'}}">{{token()}}<input type="hidden" name="id" value="{{t.id}}">{% if t.service=='Treinamento' %}<fieldset><legend>Equipe do treinamento</legend>{% for a in staff %}<label><input style="width:auto" type="checkbox" name="staff" value="{{a.id}}"> {{a.name}}</label>{% endfor %}</fieldset>{% else %}<label>Profissional<select name="staff" required><option value="">Selecione</option>{% for a in staff %}<option value="{{a.id}}">{{a.name}}</option>{% endfor %}</select></label>{% endif %}<label>Duração em minutos<input type="number" min="5" max="480" name="duration" value="{{t.duration}}" required></label><label>Data e horário de Brasília<input type="datetime-local" name="slot" required></label><button>{{'Confirmar nova agenda' if t.slot else 'Agendar'}}</button></form>
-{% if t.slot %}</details>{% endif %}
+</details>
 <details><summary>Atualizar situação</summary>
 {% for action,label in [('cancelar','Confirmar cancelamento'),('concluir','Confirmar conclusão')] %}
 {% if action=='cancelar' or t.slot %}<form method="post" action="{{request.script_root}}/{{action}}">{{token()}}<input type="hidden" name="id" value="{{t.id}}"><button>{{label}}</button></form>{% endif %}
-{% endfor %}</details>{% endif %}</article>{% else %}Nenhum pedido até o momento.{% endfor %}</section></div></div>
-{% endif %}</main>{% endif %}</html>
+{% endfor %}</details>{% endif %}</article>{% else %}Nenhum pedido nesta seleção.{% endfor %}</section></div></div>
+<div class="note">{{ico('lock')}}<span>Acesso por convite. Não registre sintomas, diagnósticos ou documentos clínicos. Acompanhe os pedidos pelo painel. Não há envio automático de e-mail.</span></div>
+</div></div></div>{% endif %}</main>{% endif %}</html>
