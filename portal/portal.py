@@ -309,6 +309,54 @@ def create_app(config=None):
         return render_template('portal.html',team=team,contacts=contacts,notices=notices,mode='home' ,links=links,roles=ROLES,orgs=orgs,people=people,staff=staff,tickets=tickets,
                                events=events,services=GROUP if role=='manager' else PERSONAL,q=q)
 
+    @app.get('/indicadores')
+    def indicators():
+        u=g.user
+        if u['role'] not in ('admin','manager'):
+            abort(403)
+        admin=u['role']=='admin'
+        org=request.args.get('org',type=int) if admin else u['org']
+        if admin and request.args.get('org') and not org:
+            abort(400)
+        orgs=db().execute('SELECT id,name FROM org WHERE ? OR id=? ORDER BY name',(admin,u['org'])).fetchall()
+        names={o['id']:o['name'] for o in orgs}
+        if (not admin or org is not None) and org not in names:
+            abort(403)
+        month=request.args.get('mes','')
+        if month and not re.fullmatch(r'20[0-9]{2}-(0[1-9]|1[0-2])',month):
+            abort(400)
+        states=('Recebido','Agendado','Concluído','Cancelado')
+        counts={s:0 for s in states}
+        services={s:0 for s in GROUP}
+        zone=ZoneInfo('America/Sao_Paulo')
+        today=datetime.now(zone)
+        upcoming=[]
+        rows=db().execute("""SELECT t.service,t.state,t.slot,t.created,o.name FROM ticket t
+          JOIN org o ON o.id=t.org WHERE t.kind='institution' AND (? OR t.org=?)
+          ORDER BY t.slot""",(admin and org is None,org)).fetchall()
+        for r in rows:
+            if month:
+                created=datetime.fromisoformat(r['created'])
+                if not created.tzinfo:
+                    created=created.replace(tzinfo=timezone.utc)
+                if created.astimezone(zone).strftime('%Y-%m')!=month:
+                    continue
+            if r['service'] not in services or r['state'] not in counts:
+                continue
+            counts[r['state']]+=1
+            services[r['service']]+=1
+            if r['state']=='Agendado' and r['slot'] and r['slot']>=today.strftime('%Y-%m-%d %H:%M'):
+                upcoming.append((datetime.strptime(r['slot'],'%Y-%m-%d %H:%M').strftime('%d/%m/%Y às %H:%M'),r['service'],r['name']))
+        if request.args.get('csv')=='1':
+            data='Grupo;Indicador;Quantidade\r\n'+''.join(
+                f'{group};{label};{value}\r\n' for group,metrics in [('Situação',counts),('Serviço',services)]
+                for label,value in metrics.items())
+            return app.response_class('\ufeff'+data,mimetype='text/csv',headers={
+                'Content-Disposition':f'attachment; filename=rafahmed-{org or "geral"}-{month or "historico"}.csv'})
+        return render_template('indicadores.html',admin=admin,org=org,orgs=orgs,
+            institution=names.get(org,'Todas as instituições'),month=month,counts=counts,
+            services=services,total=sum(counts.values()),upcoming=upcoming,issued=today.strftime('%d/%m/%Y'))
+
     @app.post('/<action>')
     def change(action):
         u=g.user
