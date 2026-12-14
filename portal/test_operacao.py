@@ -123,3 +123,25 @@ class Operation(unittest.TestCase):
             self.assertIn('Igreja Teste',restored)
             self.assertNotIn('Teste exclusivo',restored)
             self.assertNotIn('Simulação ativa',restored)
+            person=activate('member','participant@example.org',1)
+            second=activate('member','another@example.org',2)
+            def recipient_id(c):
+                return re.search(r'<option value="(\d+)">Teste · ',c.get('/portal/').text)[1]
+            mid=recipient_id(manager)
+            service='Solicitar atendimento para um colaborador'
+            post(other,'pedido',403,service=service,recipient=mid)
+            post(manager,'pedido',403,service=service,recipient=recipient_id(other))
+            with patch('portal.portal.notify_office') as notify:
+                post(manager,'pedido',service=service,recipient=mid)
+                ref=re.search('name="ref" value="([^"]+)"',person.get('/portal/').text)[1]
+                self.assertNotIn(ref,second.get('/portal/').text)
+                post(second,'pedido',409,ref=ref,decision='decline')
+                post(person,'pedido',ref=ref,decision='decline')
+                notify.assert_not_called()
+                post(manager,'pedido',service=service,recipient=mid)
+                ref=re.search('name="ref" value="([^"]+)"',person.get('/portal/').text)[1]
+                post(person,'pedido',ref=ref,decision='accept',service='Psicologia')
+                notify.assert_called_once()
+                post(person,'pedido',409,ref=ref,decision='accept',service='Psicologia')
+                self.assertIn('<b>Psicologia</b>',person.get('/portal/').text)
+                self.assertNotIn('<b>Psicologia</b>',manager.get('/portal/').text)

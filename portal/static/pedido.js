@@ -4,6 +4,14 @@
   const form = fields.form;
   const {service, mode, topic, day, requested_time} = form.elements;
   function sync() {
+    const referral = service.selectedOptions[0].hasAttribute('data-referral');
+    const refFields = document.getElementById('refFields');
+    refFields.disabled = refFields.hidden = !referral;
+    refFields.style.display = referral ? 'block' : 'none';
+    document.getElementById('trackingNote').style.display = referral ? 'none' : 'block';
+    const button = form.querySelector('button.primary');
+    button.textContent = referral ? 'Encaminhar para atendimento' : 'Registrar pedido';
+    button.disabled = referral && form.elements.recipient.options.length < 2;
     const consult = service.value === 'Solicitar consultas';
     consultations.disabled = consultations.hidden = !consult;
     consultations.style.display = consult ? 'block' : 'none';

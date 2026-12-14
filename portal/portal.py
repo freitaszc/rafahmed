@@ -51,12 +51,14 @@ AGENDA = """CREATE TABLE IF NOT EXISTS booking(
  staff INTEGER NOT NULL REFERENCES account,
  minutes INTEGER NOT NULL CHECK(minutes BETWEEN 5 AND 480),
  PRIMARY KEY(ticket,staff))"""
+REFER_SERVICE = 'Solicitar atendimento para um colaborador'
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS attempts(keyhash TEXT PRIMARY KEY,tries INTEGER NOT NULL,started BIGINT NOT NULL);
 CREATE TABLE IF NOT EXISTS org(id INTEGER PRIMARY KEY,name TEXT NOT NULL UNIQUE COLLATE NOCASE,kind TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS account(id INTEGER PRIMARY KEY,name TEXT NOT NULL,email TEXT UNIQUE NOT NULL,
  password TEXT NOT NULL,role TEXT NOT NULL,org INTEGER REFERENCES org,active INTEGER DEFAULT 1,version INTEGER DEFAULT 1,
  CHECK((role IN ('member','manager') AND org IS NOT NULL) OR (role IN ('admin','staff') AND org IS NULL)));
+CREATE TABLE IF NOT EXISTS referral(member INTEGER PRIMARY KEY REFERENCES account(id),org INTEGER NOT NULL REFERENCES org(id),sender INTEGER NOT NULL REFERENCES account(id),ref TEXT UNIQUE NOT NULL,created BIGINT NOT NULL);
 CREATE TABLE IF NOT EXISTS team_contact(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, phone TEXT UNIQUE, staff INTEGER UNIQUE REFERENCES account(id),email TEXT UNIQUE);
 CREATE TABLE IF NOT EXISTS org_program(org INTEGER PRIMARY KEY REFERENCES org(id),program TEXT NOT NULL);
 
@@ -433,9 +435,15 @@ def create_app(config=None):
             for row in db().execute("SELECT b.ticket,b.staff FROM booking b JOIN ticket t ON t.id=b.ticket WHERE t.state='Agendado'").fetchall():
                 booked.setdefault(row['ticket'],[]).append(row['staff'])
         queued={r['ticket'] for r in db().execute("SELECT ticket FROM outbox WHERE sent IS NULL").fetchall()} if role=='admin' else set()
-        return render_template('portal.html',pending=pending,booked=booked,program=program,programs=PROGRAMS,queued=queued,
+        recipients=[]
+        referral=None
+        if role=='manager':
+            recipients=db().execute("SELECT id,name,email FROM account WHERE org=? AND role='member' AND active=1 ORDER BY name,email",(u['org'],)).fetchall()
+        if role=='member':
+            referral=one("SELECT ref FROM referral WHERE member=? AND org=? AND created>?",u['id'],u['org'],now()-30*86400)
+        return render_template('portal.html',recipients=recipients,referral=referral,refer_service=REFER_SERVICE,pending=pending,booked=booked,program=program,programs=PROGRAMS,queued=queued,
                                mail_ready=not session.get('practice') and email_ready(),local_now=today.strftime('%Y-%m-%d %H:%M'),team=team,contacts=contacts,notices=notices,mode='home' ,links=links,roles=ROLES,orgs=orgs,people=people,staff=staff,tickets=tickets,
-                               events=events,activities=ACTIVITIES,consultations=PERSONAL,services=GROUP[:-len(CONSULTATIONS)]+('Solicitar consultas',) if role=='manager' else PERSONAL,q=q)
+                               events=events,activities=ACTIVITIES,consultations=PERSONAL,services=GROUP[:-len(CONSULTATIONS)]+('Solicitar consultas',REFER_SERVICE) if role=='manager' else PERSONAL,q=q)
 
     @app.get('/indicadores')
     def indicators():
@@ -577,9 +585,32 @@ def create_app(config=None):
             if not a or a['role']=='admin' or (role=='manager' and (u['org']!=a['org'] or a['role']!='member')):
                 abort(403)
             db().execute('UPDATE account SET active=1-active,version=version+1 WHERE id=?',(a['id'],))
+            if a['active']:
+                db().execute('DELETE FROM referral WHERE member=? OR sender=?',(a['id'],a['id']))
             audit('Desligamento' if a['active'] else 'Reativação',a['org'],a['id'])
         elif action=='pedido' and role in ('member','manager'):
+            if role=='member' and request.form.get('ref'):
+                if not db().execute('DELETE FROM referral WHERE ref=? AND member=? AND org=? AND created>?',
+                                    (required('ref'),u['id'],u['org'],now()-30*86400)).rowcount:
+                    abort(409)
+                if request.form.get('decision')=='decline':
+                    db().commit()
+                    flash('Encaminhamento recusado. Nenhuma consulta foi solicitada.')
+                    return redirect(url_for('home'))
+                if request.form.get('decision')!='accept':
+                    abort(400)
             service=required('service')
+            if role=='manager' and service==REFER_SERVICE:
+                member=request.form.get('recipient',type=int)
+                if not member or not 0<member<=2147483647 or not one(
+                    "SELECT id FROM account WHERE org=? AND id=? AND active=1 AND role='member'",u['org'],member):
+                    abort(403)
+                db().execute('DELETE FROM referral WHERE member=? AND created<=?',(member,now()-30*86400))
+                db().execute('INSERT INTO referral(member,org,sender,ref,created) VALUES(?,?,?,?,?) ON CONFLICT(member) DO NOTHING',
+                             (member,u['org'],u['id'],secrets.token_hex(16),now()))
+                db().commit()
+                flash('Encaminhamento registrado no portal do colaborador. Avise a pessoa para entrar e conferir. Não há envio automático de mensagem.')
+                return redirect(url_for('home'))
             if role=='manager' and service=='Solicitar consultas':
                 specialty=required('specialty')
                 if specialty not in PERSONAL:

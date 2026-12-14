@@ -239,6 +239,15 @@ main>[role=status]{margin:0;padding:14px;background:#dbf3ec;text-align:center;fo
 {% set waiting=tickets|selectattr('state','equalto','Recebido')|list %}
 {% set scheduled=tickets|selectattr('state','equalto','Agendado')|sort(attribute='slot') %}
 {% set finished=tickets|selectattr('state','equalto','Concluído')|list %}
+{% if member and referral %}
+<section style="border:1px solid #92c9bd;background:#f1fbf8"><h2>Convite para atendimento</h2>
+<p>Sua instituição encaminhou você para atendimento. Você decide se quer solicitar uma consulta. Sua escolha e o acompanhamento individual ficam fora do painel do gestor.</p>
+<form method="post" action="{{request.script_root}}/pedido">{{token()}}<input type="hidden" name="ref" value="{{referral.ref}}">
+<label>Qual atendimento você deseja?<select name="service" required><option value="">Selecione</option>{% for s in consultations %}<option>{{s}}</option>{% endfor %}</select></label>
+<button name="decision" value="accept">Confirmar e solicitar atendimento</button>
+<button name="decision" value="decline" formnovalidate style="background:#e2edf1;color:#193b52">Recusar convite</button></form>
+<small>O convite vale por 30 dias. A equipe confirmará a disponibilidade após o pedido.</small></section>
+{% endif %}
 <div class="overview">
 <section class="hero">
 <svg class="art" viewBox="0 0 480 360" preserveAspectRatio="none" aria-hidden="true">
@@ -278,7 +287,12 @@ main>[role=status]{margin:0;padding:14px;background:#dbf3ec;text-align:center;fo
 </div>
 <div class="workspacegrid"><div>
 {% if role in ['manager','member'] %}<section id="pedido"><h2>{{'Pedido institucional' if role=='manager' else 'Solicitar atendimento'}}</h2>
-<form action="{{ request.script_root }}/pedido" method="post">{{token()}}<label>Serviço<select name="service">{% for s in services %}<option value="{{s}}" {% if s in activities %}data-activity{% endif %}>{{"DDS (Diálogo Diário de Segurança)" if s=="DDS" else s}}</option>{% endfor %}</select></label>{% if role=='manager' %}
+<form action="{{ request.script_root }}/pedido" method="post">{{token()}}<label>Serviço<select name="service">{% for s in services %}<option value="{{s}}" {% if s in activities %}data-activity{% elif s==refer_service %}data-referral{% endif %}>{{"DDS (Diálogo Diário de Segurança)" if s=="DDS" else s}}</option>{% endfor %}</select></label>{% if role=='manager' %}
+<fieldset id="refFields" hidden disabled style="min-width:0;border:0;padding:0;margin:0">
+<label>Colaborador ou membro<select name="recipient" required><option value="">Selecione uma pessoa</option>{% for person in recipients %}<option value="{{person.id}}">{{person.name}} · {{person.email}}</option>{% endfor %}</select></label>
+{% if not recipients %}<p>Não há participantes ativos. <a href="#convites">Convide um colaborador</a> e aguarde a ativação.</p>{% endif %}
+<small>O convite aparece na página inicial da pessoa por 30 dias. Avise-a para acessar o portal. Ela escolhe a especialidade e confirma ou recusa em particular.</small>
+</fieldset>
 <fieldset id="consultFields" hidden disabled style="min-width:0;border:0;padding:0;margin:0">
 <label>Tipo de atendimento<select name="specialty" required><option value="">Selecione o atendimento</option>{% for specialty in consultations %}<option>{{specialty}}</option>{% endfor %}</select></label>
 <small>Pedido institucional de disponibilidade. Para agendar um atendimento pessoal, o participante deve usar o próprio acesso.</small>
@@ -293,8 +307,8 @@ main>[role=status]{margin:0;padding:14px;background:#dbf3ec;text-align:center;fo
 <label>Tempo disponível (minutos)<input name="requested_minutes" type="number" min="5" max="480" placeholder="Ex. 30"></label>
 <small>Informe apenas dados da atividade. A data e o horário dependem de confirmação.</small>
 </fieldset>
-<script defer src="{{request.script_root}}/static/pedido.js"></script>
-{% else %}<details><summary>Data e turno de preferência</summary><small>Opcional. A data depende de confirmação.</small><label>Data<input type="date" name="day" min="{{local_now[:10]}}"></label><label>Turno para a data escolhida<select name="period">{% for part in ('Flexível','Manhã','Tarde','Noite') %}<option>{{part}}</option>{% endfor %}</select></label></details>{% endif %}<button class="primary">Registrar pedido</button></form><small>Confira o andamento em Solicitações. {% if member %}A preferência de data não reserva um horário.{% endif %}</small></section>{% endif %}
+<script defer src="{{request.script_root}}/static/pedido.js?v=2"></script>
+{% else %}<details><summary>Data e turno de preferência</summary><small>Opcional. A data depende de confirmação.</small><label>Data<input type="date" name="day" min="{{local_now[:10]}}"></label><label>Turno para a data escolhida<select name="period">{% for part in ('Flexível','Manhã','Tarde','Noite') %}<option>{{part}}</option>{% endfor %}</select></label></details>{% endif %}<button class="primary">Registrar pedido</button></form><small id="trackingNote">Confira o andamento em Solicitações. {% if member %}A preferência de data não reserva um horário.{% endif %}</small></section>{% endif %}
 {% if role=='admin' %}
 <section id="equipe"><h2>Equipe RAFAHMED</h2>
 <p>Cadastre o contato e gere um convite de profissional com o mesmo e-mail. Na ativação, a conta será vinculada automaticamente. Confira o telefone antes de enviar um aviso.</p>
