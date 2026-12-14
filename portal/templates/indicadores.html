@@ -1,0 +1,20 @@
+<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Indicadores institucionais | RAFAHMED</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f0f6f7;color:#153452;font:16px/1.45 system-ui}main{max-width:1080px;margin:auto;padding:4vw}header,form,.pair{display:flex;align-items:center;justify-content:space-between;gap:15px;flex-wrap:wrap}header strong{letter-spacing:-1px;font-size:23px}em{font-style:normal;color:#b21f45}a{color:#006662;font-weight:650}h1{font-size:clamp(26px,4vw,43px);letter-spacing:-1px;line-height:1.12;overflow-wrap:anywhere;margin:12px 0}h2{font-size:21px;margin:0 0 14px}small,label{color:#40596b;font-size:14px}form{align-items:end;justify-content:start;margin:22px 0}label{max-width:100%}select,input,button{display:block;max-width:100%;font:inherit;background:white;color:inherit;padding:11px;border-radius:10px;border:1px solid #bdcdd4}button{background:#105962;color:white;cursor:pointer}.cards,.grid{display:grid;gap:14px;grid-template-columns:repeat(4,1fr);margin:20px 0}.grid{grid-template-columns:1.15fr 1fr}article,section{padding:22px;border-radius:18px;background:white;min-width:0;overflow-wrap:anywhere}article b{font-size:34px;display:block}article:nth-child(2){background:#153452;color:white}article:nth-child(3){background:#cfeee5}.bar{height:12px;background:#edf3f5;border-radius:10px;overflow:hidden;margin:7px 0 16px}.bar div{height:100%;background:#147d7a;border-radius:10px}.pair{gap:6px;font-size:15px}.date{border-top:1px solid #dce7eb;padding:12px 0}.date strong{display:block;color:#096866}footer{color:#465e72;font-size:14px}
+@media(max-width:680px){.cards{grid-template-columns:1fr 1fr}.grid{display:block}article,section{padding:16px;margin-bottom:8px}}
+@media print{body{background:white;font-size:12px;print-color-adjust:exact}main{padding:0}form,a,.tools{display:none}.grid{display:grid}.cards{grid-template-columns:repeat(4,1fr)}article,section{border:1px solid #ccdadd}article,.date,.bar{break-inside:avoid}}
+</style>
+<main><header><strong><em>RAFAH</em>MED</strong><a href="{{url_for('home')}}">Voltar ao painel</a></header>
+<p>Indicadores institucionais</p><h1>{{institution}}</h1>
+<small>{{'Pedidos de ' ~ month[5:] ~ '/' ~ month[:4] if month else 'Todo o histórico de pedidos'}} · Emitido em {{issued}} · Horário de Brasília</small>
+<form>{% if admin %}<label>Instituição<select name="org"><option value="">Todas as instituições</option>{% for o in orgs %}<option value="{{o.id}}" {% if org==o.id %}selected{% endif %}>{{o.name}}</option>{% endfor %}</select></label>{% endif %}
+<label>Mês do pedido<input type="month" name="mes" value="{{month}}" min="2000-01" max="2099-12"></label><button>Aplicar filtros</button>
+<a href="{{url_for('indicators',org=org,mes=month,csv=1)}}">Baixar CSV</a></form>
+<div class="cards">{% for key,n in counts.items() %}<article>{{key}}<b>{{n}}</b></article>{% endfor %}</div>
+<div class="grid"><section><h2>Pedidos por serviço</h2><p>{{total}} no total</p>
+{% for label,n in services.items() %}<div class="pair"><span>{{label}}</span><b>{{n}}</b></div><div class="bar"><div style="width:{{100*n/(total or 1)}}%"></div></div>{% endfor %}
+{% if not total %}Nenhum pedido institucional no período.{% endif %}</section>
+<section><h2>Próximas atividades</h2><small>Agendamentos dos pedidos selecionados</small>
+{% for date,service,name in upcoming %}<div class="date"><strong>{{date}}</strong>{{service}}{% if not org %}<br>{{name}}{% endif %}</div>{% else %}<p>Nenhuma atividade futura agendada.</p>{% endfor %}</section></div>
+<footer>Este relatório mostra solicitações institucionais. Não inclui atendimentos individuais nem resultados de avaliação psicossocial.<p class="tools">Para salvar em PDF, abra a opção Imprimir do navegador e selecione Salvar como PDF.</p></footer></main></html>
