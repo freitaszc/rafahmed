@@ -16,13 +16,13 @@ nav{display:flex;gap:12px;flex-wrap:wrap;margin:0 0 24px}nav a,.zap{display:inli
 <style>
 body{margin:0;background:#f2f6f7;color:#153452;font-family:Arial,Helvetica,sans-serif}
 .brand{display:flex;align-items:center;gap:9px;letter-spacing:-1px;font-size:22px;font-weight:800;color:#142f50}
-.brand svg{width:36px;height:36px}
+.brand img{display:block;margin:-34px 0 -36px -10px}
 .brand span span{color:#bc2548}
 .access{min-height:100svh;display:grid;place-items:center;padding:4vw;background:radial-gradient(ellipse at 15% 25%,#daeeea,transparent 60%),linear-gradient(145deg,#f4f9fb,#f6f3ed)}
 .shell{width:min(100%,1040px);display:grid;grid-template-columns:46% 54%;border-radius:30px;overflow:hidden;background:white;box-shadow:0 25px 75px #17385518}
-.scenery{isolation:isolate;position:relative;overflow:hidden;padding:48px 42px 310px;background:linear-gradient(#dcf2f1,#ffebd3)}
+.scenery{isolation:isolate;position:relative;overflow:hidden;padding:36px 42px 310px;background:linear-gradient(#dcf2f1,#ffebd3)}
 .scenery svg.art{position:absolute;bottom:0;left:0;width:100%;height: min(300px, 45%);z-index:-1}
-.scenery h2,.welcome h1{font:normal clamp(36px,3.5vw,54px)/1.06 Georgia,serif;letter-spacing:-1.6px;margin:50px 0 18px}
+.scenery h2,.welcome h1{font:normal clamp(36px,3.5vw,54px)/1.06 Georgia,serif;letter-spacing:-1.6px;margin:25px 0 18px}
 .scenery p{font-size:17px;max-width:320px;color:#345669;line-height:1.55}
 .access .entry{margin:0 auto;padding:54px 10%;align-self:center;width:100%;max-width:570px;border:0}
 .entry h1{font-size:34px;letter-spacing:-1.4px;line-height:1.2;margin:10px 0}
@@ -39,13 +39,13 @@ body{margin:0;background:#f2f6f7;color:#153452;font-family:Arial,Helvetica,sans-
 .entry [role=status]{padding:12px;border-radius:10px;background:#fff1dd;color:#663d1d}
 .mobilebrand{display:none}.welcome{background:linear-gradient(105deg,#d9efee,#fff1dc);padding:30px;border-radius:22px;margin:0 0 22px;overflow-wrap:anywhere}
 .welcome h1{margin:8px 0 12px}.welcome p{margin:0}.welcome+.grid{grid-template-columns:4fr 6fr}
-@media(max-width:830px){.shell{display:block;max-width:510px;border-radius:22px}.scenery{padding:22px 24px;min-height:116px}.scenery h2,.scenery p{display:none}.scenery svg.art{height:100%;width:48%;left:auto;right:0;mask-image:linear-gradient(90deg,transparent,#000 46%)}.access{padding:16px}.access .entry{padding:28px 24px}.entry h1{font-size:29px}.brand{font-size:19px;gap:5px}.brand svg{width:28px}.welcome{padding:22px}}
+@media(max-width:830px){.shell{display:block;max-width:510px;border-radius:22px}.scenery{padding:22px 24px;min-height:116px}.scenery h2,.scenery p{display:none}.scenery svg.art{height:100%;width:48%;left:auto;right:0;mask-image:linear-gradient(90deg,transparent,#000 46%)}.access{padding:16px}.access .entry{padding:28px 24px}.entry h1{font-size:29px}.brand{font-size:19px;gap:5px}.brand img{width:132px;height:132px;margin:-25px 0 -25px -8px}.welcome{padding:22px}}
 </style>
 {% endif %}
 {% if access %}
 <main class="access"><div class="shell">
 <aside class="scenery">
-<div class="brand"><svg viewBox="0 0 40 40" aria-hidden="true"><path fill="#b82146" d="M19 35C15 29 0 21 3 11Q8 0 19 11Z"/><path fill="#126e73" d="M22 23Q21 5 38 5Q38 21 22 23M22 35Q22 22 36 22Q34 33 22 35"/></svg><span>RAFAH<span>MED</span></span></div>
+<div class="brand"><img src="/static/images/logocompleta.svg" alt="RAFAHMED" width="178" height="178"></div>
 <h2>Um espaço<br>para cuidar<br>de você.</h2><p>Solicite atendimento e acompanhe seus horários em um só lugar.</p>
 <svg class="art" viewBox="0 0 480 360" preserveAspectRatio="none" aria-hidden="true">
 <defs><linearGradient id="sun" x2="0" y2="1"><stop stop-color="#ffc27e"/><stop offset="1" stop-color="#ffe8ab"/></linearGradient>
@@ -86,7 +86,7 @@ body{margin:0;background:#f2f6f7;color:#153452;font-family:Arial,Helvetica,sans-
 {% if mode=='login' %}<a class="help" href="{{ request.script_root }}/recuperar">Esqueci minha senha</a><p class="first">Recebeu um convite?<a href="{{ request.script_root }}/ativar">Ativar meu acesso</a></p>{% else %}<a class="help" href="{{ request.script_root }}/entrar">Voltar ao login</a>{% endif %}
 {% endif %}</section></div></main>
 {% else %}
-<header><b><em>RAFAH</em>MED</b>Portal institucional{% if g.user %}<a href="{{ request.script_root }}/recuperar">Redefinir senha</a><form action="{{ request.script_root }}/sair" method="post">{{token()}}<button>Sair</button></form>{% endif %}</header>
+<header><img src="/static/images/logocompleta.svg" alt="RAFAHMED" width="140" height="140" style="display:block;margin:-25px 0">Portal institucional{% if g.user %}<a href="{{ request.script_root }}/recuperar">Redefinir senha</a><form action="{{ request.script_root }}/sair" method="post">{{token()}}<button>Sair</button></form>{% endif %}</header>
 <main><div class="notice">{% if config.PORTAL_LIVE %}Portal institucional · Acesso por convite. Não registre sintomas, diagnósticos ou documentos clínicos. Acompanhe seus pedidos pelo painel. Não há envio automático de e-mail.{% else %}Homologação privada. Use somente dados fictícios. Nenhum e-mail é enviado.{% endif %}</div>
 {% for m in get_flashed_messages() %}<p role="status">{{m}}</p>{% endfor %}
 {% if mode=='error' %}<section><h2>{{ {400:'Confira os campos ou a validade do convite.',403:'Acesso não autorizado ou sessão expirada.',409:'Registro duplicado ou horário indisponível.'}[status] }}</h2><a href="{{ request.script_root }}/">Voltar</a></section>
