@@ -17,6 +17,11 @@ else:
 PERSONAL = ('Clínica geral','Psicologia','Psiquiatria','Orientação')
 GROUP = ('Campanha','Treinamento','Palestra','Relatório institucional','Apoio à NR-1')
 ROLES = {'admin':'Administração', 'manager':'Gestão institucional', 'staff':'Profissional', 'member':'Participante'}
+AGENDA = """CREATE TABLE IF NOT EXISTS booking(
+ ticket INTEGER NOT NULL REFERENCES ticket,
+ staff INTEGER NOT NULL REFERENCES account,
+ minutes INTEGER NOT NULL CHECK(minutes BETWEEN 5 AND 480),
+ PRIMARY KEY(ticket,staff))"""
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS org(id INTEGER PRIMARY KEY,name TEXT NOT NULL UNIQUE COLLATE NOCASE,kind TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS account(id INTEGER PRIMARY KEY,name TEXT NOT NULL,email TEXT UNIQUE NOT NULL,
@@ -90,12 +95,17 @@ def create_app(config=None):
         if len(password)<12:
             raise click.ClickException('Use 12 caracteres ou mais.')
         with connect() as c:
-            c.executescript(SCHEMA+';'+directory.DDL+';')
+            c.executescript(SCHEMA+';'+AGENDA+';'+directory.DDL+';')
             c.execute('BEGIN IMMEDIATE')
             if c.execute("SELECT 1 FROM account WHERE role='admin'").fetchone():
                 raise click.ClickException('Administrador já cadastrado.')
             c.execute("INSERT INTO account(name,email,password,role) VALUES('Paulo',?,?,'admin')",
                       (email.lower(),generate_password_hash(password)))
+
+    @app.cli.command('upgrade-agenda')
+    def upgrade_agenda():
+        with connect() as c:
+            c.execute(AGENDA)
 
     @app.cli.command('upgrade-directory')
     def upgrade_directory():
@@ -104,7 +114,13 @@ def create_app(config=None):
 
     @app.before_request
     def prepare():
-        g.conn=connect()
+        if pg:
+            try:
+                g.conn=connect()
+            except psycopg2.OperationalError:
+                return 'Portal temporariamente indisponível. Tente novamente em breve.',503,{'Retry-After':'60'}
+        else:
+            g.conn=connect()
         if request.method=='POST':
             if not session.get('csrf') or not secrets.compare_digest(session['csrf'].encode(),request.form.get('csrf','').encode()):
                 abort(403)
@@ -183,11 +199,17 @@ def create_app(config=None):
                  LEFT JOIN directory_link l ON l.org=o.id ORDER BY o.name''').fetchall()
             staff=db().execute("SELECT id,name FROM account WHERE role='staff' AND active=1").fetchall()
         where,args={'admin':('1=1',()),'manager':("t.org=? AND t.kind='institution'",(u['org'],)),
-                    'staff':('t.staff=?',(u['id'],)),'member':('t.owner=?',(u['id'],))}[role]
-        tickets=db().execute("""SELECT t.*,a.name requester,o.name institution,s.name professional FROM ticket t
+                    'staff':('''(t.staff=? OR EXISTS (SELECT 1 FROM booking b WHERE b.ticket=t.id AND b.staff=?))''',(u['id'],u['id'])),'member':('t.owner=?',(u['id'],))}[role]
+        tickets=db().execute("""SELECT t.*,coalesce((SELECT max(minutes) FROM booking WHERE ticket=t.id),60) duration,a.name requester,o.name institution,s.name professional FROM ticket t
                   JOIN account a ON t.owner=a.id JOIN org o ON o.id=t.org LEFT JOIN account s ON t.staff=s.id WHERE """
                   +where+' ORDER BY t.id DESC',args).fetchall()
-        return render_template('portal.html',mode='home',links=links,roles=ROLES,orgs=orgs,people=people,staff=staff,tickets=tickets,
+        team={}
+        if role in ('admin','staff','manager'):
+            rows=db().execute("""SELECT b.ticket,a.name FROM booking b JOIN account a ON a.id=b.staff
+                JOIN ticket t ON t.id=b.ticket WHERE b.staff<>t.staff AND """+where+' ORDER BY a.name',args)
+            for row in rows.fetchall():
+                team.setdefault(row['ticket'],[]).append(row['name'])
+        return render_template('portal.html',team=team,mode='home' ,links=links,roles=ROLES,orgs=orgs,people=people,staff=staff,tickets=tickets,
                                events=events,services=GROUP if role=='manager' else PERSONAL,q=q)
 
     @app.post('/<action>')
@@ -231,9 +253,24 @@ def create_app(config=None):
                 (u['id'],u['org'],'institution' if role=='manager' else 'individual',service)).fetchone()[0]
             db().execute('INSERT INTO outbox(ticket) VALUES(?)',(tid,))
         elif action=='agendar' and role=='admin':
-            staff=required('staff')
-            if not one("SELECT id FROM account WHERE id=? AND active=1 AND role='staff'",staff):
+            try:
+                ids=list(dict.fromkeys(int(v) for v in request.form.getlist('staff')))
+                minutes=int(request.form.get('duration','60'))
+                tid=int(required('id'))
+            except ValueError:
                 abort(400)
+            if (not ids or len(ids)>50 or not 5<=minutes<=480 or
+                    any(not 0<n<=2147483647 for n in ids+[tid])):
+                abort(400)
+            ticket=one("SELECT * FROM ticket WHERE id=? AND state='Recebido'",tid)
+            if not ticket:
+                abort(409)
+            if len(ids)>1 and ticket['service']!='Treinamento':
+                abort(400)
+            for person in ids:
+                if not one("SELECT id FROM account WHERE id=? AND active=1 AND role='staff'",person):
+                    abort(400)
+            staff=ids[0]
             zone=ZoneInfo('America/Sao_Paulo')
             try:
                 slot=datetime.strptime(required('slot'),'%Y-%m-%dT%H:%M').replace(tzinfo=zone)
@@ -241,6 +278,23 @@ def create_app(config=None):
                 abort(400)
             if slot<=datetime.now(zone):
                 abort(400)
+            # All POSTs hold the same write lock until commit or rollback.
+            try:
+                end=slot+timedelta(minutes=minutes)
+            except OverflowError:
+                abort(400)
+            marks=','.join('?' for _ in ids)
+            conflicts=db().execute(f"""SELECT t.slot,coalesce(b.minutes,60) duration
+                FROM ticket t LEFT JOIN booking b ON t.id=b.ticket
+                WHERE t.state='Agendado' AND t.slot>=? AND t.slot<?
+                AND (t.staff IN ({marks}) OR b.staff IN ({marks})
+                  OR (t.owner=? AND t.kind='individual' AND ?='individual'))""",
+                ((slot-timedelta(hours=8)).strftime('%Y-%m-%d %H:%M'),end.strftime('%Y-%m-%d %H:%M'),
+                 *ids,*ids,ticket['owner'],ticket['kind'])).fetchall()
+            for existing in conflicts:
+                start=datetime.strptime(existing['slot'],'%Y-%m-%d %H:%M').replace(tzinfo=zone)
+                if start+timedelta(minutes=existing['duration'])>slot:
+                    abort(409)
             try:
                 changed=db().execute("""UPDATE ticket SET staff=?,slot=?,state='Agendado'
                 WHERE id=? AND state='Recebido' AND owner IN (SELECT id FROM account WHERE active=1)""",
@@ -249,6 +303,8 @@ def create_app(config=None):
                 changed=0
             if not changed:
                 abort(409)
+            for person in ids:
+                db().execute('INSERT INTO booking(ticket,staff,minutes) VALUES(?,?,?)',(tid,person,minutes))
         else:
             abort(403)
         db().commit()
