@@ -86,6 +86,18 @@ class Flow(unittest.TestCase):
             self.assertIn('Treinamento',view(other))
             self.assertNotIn('Carlos',view(other))
             self.assertNotIn('CIPALAM',view(b))
+            for c in (member,doctor):
+                self.assertEqual(c.get('/indicadores?csv=1').status_code,403)
+            report=view(a,'/indicadores?org=2')
+            self.assertIn('3 no total',report)
+            self.assertIn('04/10/2099 às 09:00',report)
+            self.assertNotIn('Igreja exemplo',report)
+            self.assertNotIn('Carlos',report)
+            self.assertNotIn('Psiquiatria',report)
+            self.assertIn('Serviço;Treinamento;0',view(b,'/indicadores?org=1&csv=1'))
+            self.assertIn('1 no total',view(admin,'/indicadores?org=2'))
+            self.assertIn('0 no total',view(a,'/indicadores?mes=2000-01'))
+            self.assertEqual(a.get('/indicadores?mes=2026-13').status_code,400)
             self.assertNotIn('Igreja exemplo',view(a))
             with (Store(path) if path.startswith("postgres") else sqlite3.connect(path)) as db:
                 rows=db.execute('SELECT ticket FROM outbox ORDER BY ticket').fetchall()

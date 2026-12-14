@@ -10,12 +10,63 @@ nav{display:flex;gap:12px;flex-wrap:wrap;margin:0 0 24px}nav a,.zap{display:inli
 </style>
 {% macro token() %}<input type="hidden" name="csrf" value="{{ session.csrf }}">{% endmacro %}
 {% macro orgselect() %}<label>Instituição<select name="org"><option value="">Selecione</option>{% for o in orgs %}<option value="{{o.id}}" {% if request.args.get('org')==o.id|string %}selected{% endif %}>{{o.name}} ({{o.kind}})</option>{% endfor %}</select></label>{% endmacro %}
-<header><b><em>RAFAH</em>MED</b>Portal institucional{% if g.user %}<a href="{{ request.script_root }}/recuperar">Redefinir senha</a><form action="{{ request.script_root }}/sair" method="post">{{token()}}<button>Sair</button></form>{% endif %}</header>
-<main><div class="notice">{% if config.PORTAL_LIVE %}Portal institucional · Acesso por convite. Não registre sintomas, diagnósticos ou documentos clínicos. Acompanhe seus pedidos pelo painel. Não há envio automático de e-mail.{% else %}Homologação privada. Use somente dados fictícios. Nenhum e-mail é enviado.{% endif %}</div>
+{% set access=mode in ['login','activate','recover'] %}
+{% set member=mode=='home' and g.user.role=='member' %}
+{% if access or member %}
+<style>
+body{margin:0;background:#f2f6f7;color:#153452;font-family:Arial,Helvetica,sans-serif}
+.brand{display:flex;align-items:center;gap:9px;letter-spacing:-1px;font-size:22px;font-weight:800;color:#142f50}
+.brand svg{width:36px;height:36px}
+.brand span span{color:#bc2548}
+.access{min-height:100svh;display:grid;place-items:center;padding:4vw;background:radial-gradient(ellipse at 15% 25%,#daeeea,transparent 60%),linear-gradient(145deg,#f4f9fb,#f6f3ed)}
+.shell{width:min(100%,1040px);display:grid;grid-template-columns:46% 54%;border-radius:30px;overflow:hidden;background:white;box-shadow:0 25px 75px #17385518}
+.scenery{isolation:isolate;position:relative;overflow:hidden;padding:48px 42px 310px;background:linear-gradient(#dcf2f1,#ffebd3)}
+.scenery svg.art{position:absolute;bottom:0;left:0;width:100%;height:55%;z-index:-1}
+.scenery h2,.welcome h1{font:normal clamp(36px,3.5vw,54px)/1.06 Georgia,serif;letter-spacing:-1.6px;margin:50px 0 18px}
+.scenery p{font-size:17px;max-width:320px;color:#345669;line-height:1.55}
+.access .entry{margin:0 auto;padding:54px 10%;align-self:center;width:100%;max-width:570px;border:0}
+.entry h1{font-size:34px;letter-spacing:-1.4px;line-height:1.2;margin:10px 0}
+.entry p{color:#516579;font-size:15px;line-height:1.55}
+.entry label{font-size:14px;font-weight:600;color:#243f58}
+.entry input{background:#f8fafb;border:1px solid #c9d6de;padding:14px;margin:7px 0 18px;font-size:16px}
+:focus-visible{outline:3px solid #258e93;outline-offset:3px}
+.entry .primary,.welcome+.grid .primary{width:100%;padding:15px;background:#aa2045;font-size:16px}
+.entry .primary:hover,.welcome+.grid .primary:hover{background:#871932}
+.entry a{color:#096b70;font-size:14px;text-underline-offset:4px}
+.eyebrow{color:#096b70;font-weight:700;font-size:12px;letter-spacing:1.6px;text-transform:uppercase}
+.entry form{margin-top:24px}.entry .first{border-top:1px solid #dde7eb;margin:25px 0 0;padding-top:21px}
+.entry .first a{display:block;margin-top:6px;font-size:16px}.entry .help{display:block;text-align:center;margin-top:16px}
+.entry [role=status]{padding:12px;border-radius:10px;background:#fff1dd;color:#663d1d}
+.mobilebrand{display:none}.welcome{background:linear-gradient(105deg,#d9efee,#fff1dc);padding:30px;border-radius:22px;margin:0 0 22px;overflow-wrap:anywhere}
+.welcome h1{margin:8px 0 12px}.welcome p{margin:0}.welcome+.grid{grid-template-columns:4fr 6fr}
+@media(max-width:830px){.shell{display:block;max-width:510px;border-radius:22px}.scenery{padding:22px 24px;min-height:116px}.scenery h2,.scenery p{display:none}.scenery svg.art{height:100%;width:48%;left:auto;right:0;mask-image:linear-gradient(90deg,transparent,#000 46%)}.access{padding:16px}.access .entry{padding:28px 24px}.entry h1{font-size:29px}.brand{font-size:19px;gap:5px}.brand svg{width:28px}.welcome{padding:22px}}
+</style>
+{% endif %}
+{% if access %}
+<main class="access"><div class="shell">
+<aside class="scenery">
+<div class="brand"><svg viewBox="0 0 40 40" aria-hidden="true"><path fill="#b82146" d="M19 35C15 29 0 21 3 11Q8 0 19 11Z"/><path fill="#126e73" d="M22 23Q21 5 38 5Q38 21 22 23M22 35Q22 22 36 22Q34 33 22 35"/></svg><span>RAFAH<span>MED</span></span></div>
+<h2>Um espaço<br>para cuidar<br>de você.</h2><p>Solicite atendimento e acompanhe seus horários em um só lugar.</p>
+<svg class="art" viewBox="0 0 480 360" preserveAspectRatio="none" aria-hidden="true">
+<defs><linearGradient id="sun" x2="0" y2="1"><stop stop-color="#ffc27e"/><stop offset="1" stop-color="#ffe8ab"/></linearGradient>
+<linearGradient id="river" x2=".2" y2="1"><stop stop-color="#fff1c7"/><stop offset="1" stop-color="#79c9c0"/></linearGradient>
+<g id="tree" fill="#103d50"><path d="M-1 0L0-106L2 0Z"/><path d="M0-120L-10-87L-4-90L-16-66L-7-70L-20-43L-9-48L-24-20Q0-10 23-20L9-49L19-44L7-72L15-66L4-91L10-87Z"/></g></defs>
+<circle cx="307" cy="111" r="95" fill="#fff2d4" opacity=".55"/><circle cx="307" cy="111" r="69" fill="url(#sun)"/>
+<path d="M98 62q9-4 18 6q7-13 18-11M144 39q8-2 13 5q6-10 13-8M180 69q5-2 10 4q5-7 11-6" fill="none" stroke="#366472" stroke-width="2.5" stroke-linecap="round"/>
+<path fill="#9ac9bf" d="M0 100Q50 67 92 92T179 115Q210 87 249 113T336 112Q410 53 480 80V360H0Z"/>
+<path fill="#579e9e" d="M0 81Q71 91 155 139T300 147Q379 131 480 99V360H0Z"/>
+<path fill="#287b83" d="M0 132Q55 118 124 153T300 173Q362 150 480 141V360H0Z"/>
+<path fill="url(#river)" d="M0 178H480V360H0Z"/>
+<path stroke="#fff4cc" stroke-linecap="round" stroke-width="3" d="M273 184h51m-68 8h53m-28 9h58m-85 9h43m-66 16h73"/>
+<path fill="#175666" d="M0 143Q80 157 130 191L241 208Q118 222 0 259ZM480 143Q440 173 340 195Q433 204 480 224Z"/>
+<path fill="#236977" d="M480 220Q430 210 324 235T220 252Q389 252 480 341Z"/>
+<path fill="#103d50" d="M0 228Q65 222 152 262T326 305Q215 312 150 360H0ZM480 243Q384 262 309 276Q390 314 418 360H480Z"/>
+<use href="#tree" transform="translate(52 251) scale(1.35)"/><use href="#tree" transform="translate(100 275) scale(.94)"/><use href="#tree" transform="translate(137 285) scale(.58)"/><use href="#tree" transform="translate(440 293) scale(1.25)"/><use href="#tree" transform="translate(399 286) scale(.68)"/>
+</svg></aside>
+<section class="entry"><div class="eyebrow">Portal institucional</div>
 {% for m in get_flashed_messages() %}<p role="status">{{m}}</p>{% endfor %}
-{% if mode=='error' %}<section><h2>{{ {400:'Confira os campos ou a validade do convite.',403:'Acesso não autorizado ou sessão expirada.',409:'Registro duplicado ou horário indisponível.'}[status] }}</h2><a href="{{ request.script_root }}/">Voltar</a></section>
-{% elif mode=='recover' %}
-<section class="entry"><h1>Redefinir senha</h1>
+{% if not config.PORTAL_LIVE %}<small>Homologação privada. Use somente dados fictícios.</small>{% endif %}
+{% if mode=='recover' %}<h1>Redefinir senha</h1>
 <p>Use o código enviado ao e-mail cadastrado. Ele vale por 15 minutos e só pode ser usado uma vez.</p>
 <p>Sem código? Solicite à equipe RAFAHMED pelo <a href="mailto:rafahmedbr@gmail.com?subject=Recuperar%20acesso%20ao%20portal">e-mail institucional</a>. A equipe verifica o pedido antes do envio. Nunca compartilhe sua senha.</p>
 <form method="post">{{token()}}
@@ -25,16 +76,27 @@ nav{display:flex;gap:12px;flex-wrap:wrap;margin:0 0 24px}nav a,.zap{display:inli
 <label>Repita a nova senha<input type="password" name="confirm" minlength="12" maxlength="256" autocomplete="new-password" required></label>
 <p>Ao salvar, todas as sessões da conta serão encerradas e os convites pendentes que você emitiu perderão a validade.</p>
 <button class="primary">Salvar nova senha</button></form><br>
-<a href="{{ request.script_root }}/{{ '' if g.user else 'entrar' }}">Voltar</a></section>
-{% elif mode=='code' %}<section class="entry"><h2>Convite individual</h2><p>Copie o código agora. Ele vale por 24 horas e só pode ser usado uma vez.</p><p><code>{{code}}</code></p><p>Abra <a href="{{ request.script_root }}/ativar">Ativar acesso</a> em outro navegador com o e-mail convidado.</p><a href="{{ request.script_root }}/">Voltar ao painel</a></section>
-{% elif mode in ['login','activate'] %}<section class="entry"><h1>{{'Entrar' if mode=='login' else 'Ativar acesso'}}</h1><form method="post">{{token()}}
+<a href="{{ request.script_root }}/{{ '' if g.user else 'entrar' }}">Voltar</a>{% else %}
+<h1>{{'Acesse seu portal' if mode=='login' else 'Ative seu acesso'}}</h1>
+<p>{{'Entre com o e-mail cadastrado e sua senha.' if mode=='login' else 'Use o código do convite e o mesmo e-mail que recebeu a mensagem.'}}</p>
+<form method="post">{{token()}}
 {% if mode=='activate' %}<label>Código de ativação<input type="password" autocomplete="off" name="code" required></label><label>Nome<input name="name" maxlength="100" required></label>{% endif %}
-<label>E-mail<input name="email" type="email" required></label><label>Senha{% if mode=='activate' %} de pelo menos 12 caracteres{% endif %}<input name="password" type="password" required {% if mode=='activate' %}minlength="12" autocomplete="new-password"{% else %}autocomplete="current-password"{% endif %}></label>
-<button class="primary">{{'Entrar' if mode=='login' else 'Ativar cadastro'}}</button></form><br>{% if mode=='login' %}<a href="{{ request.script_root }}/recuperar">Esqueci minha senha</a><br><a href="{{ request.script_root }}/ativar">Ativar meu acesso</a>{% else %}<a href="{{ request.script_root }}/entrar">Voltar ao login</a>{% endif %}</section>
+<label>E-mail<input name="email" placeholder="nome@exemplo.com" autocomplete="username" type="email" required></label><label>Senha{% if mode=='activate' %} de pelo menos 12 caracteres{% endif %}<input name="password" type="password" required {% if mode=='activate' %}minlength="12" autocomplete="new-password"{% else %}autocomplete="current-password"{% endif %}></label>
+<button class="primary">{{'Entrar' if mode=='login' else 'Ativar cadastro'}}</button></form>
+{% if mode=='login' %}<a class="help" href="{{ request.script_root }}/recuperar">Esqueci minha senha</a><p class="first">Recebeu um convite?<a href="{{ request.script_root }}/ativar">Ativar meu acesso</a></p>{% else %}<a class="help" href="{{ request.script_root }}/entrar">Voltar ao login</a>{% endif %}
+{% endif %}</section></div></main>
+{% else %}
+<header><b><em>RAFAH</em>MED</b>Portal institucional{% if g.user %}<a href="{{ request.script_root }}/recuperar">Redefinir senha</a><form action="{{ request.script_root }}/sair" method="post">{{token()}}<button>Sair</button></form>{% endif %}</header>
+<main><div class="notice">{% if config.PORTAL_LIVE %}Portal institucional · Acesso por convite. Não registre sintomas, diagnósticos ou documentos clínicos. Acompanhe seus pedidos pelo painel. Não há envio automático de e-mail.{% else %}Homologação privada. Use somente dados fictícios. Nenhum e-mail é enviado.{% endif %}</div>
+{% for m in get_flashed_messages() %}<p role="status">{{m}}</p>{% endfor %}
+{% if mode=='error' %}<section><h2>{{ {400:'Confira os campos ou a validade do convite.',403:'Acesso não autorizado ou sessão expirada.',409:'Registro duplicado ou horário indisponível.'}[status] }}</h2><a href="{{ request.script_root }}/">Voltar</a></section>
+{% elif mode=='code' %}<section class="entry"><h2>Convite individual</h2><p>Copie o código agora. Ele vale por 24 horas e só pode ser usado uma vez.</p><p><code>{{code}}</code></p><p>Abra <a href="{{ request.script_root }}/ativar">Ativar acesso</a> em outro navegador com o e-mail convidado.</p><a href="{{ request.script_root }}/">Voltar ao painel</a></section>
 {% else %}
 {% set role=g.user.role %}
-<small>{{roles[role]}}{% if role=='manager' %} · {{orgs[0].name}}{% endif %}</small><h1>Olá, {{g.user.name}}</h1>
-{% if role=='admin' %}<nav aria-label="Atalhos"><a href="#equipe">Equipe</a><a href="#instituicoes">Instituições</a><a href="#convites">Convidar pessoa</a><a href="#pessoas">Cadastros</a><a href="#agenda">Solicitações e agenda ({{tickets|length}})</a></nav>{% endif %}
+{% if member %}<div class="welcome"><div class="eyebrow">Área do participante</div><h1>Olá, {{g.user.name}}</h1><p>Escolha o atendimento que deseja solicitar. A confirmação do horário aparecerá em Solicitações.</p></div>{% else %}<small>{{roles[role]}}{% if role=='manager' %} · {{orgs[0].name}}{% endif %}</small><h1>Olá, {{g.user.name}}</h1>
+{% endif %}
+{% if role=='manager' %}<nav><a href="{{url_for('indicators')}}">Indicadores e relatório</a><a href="#agenda">Solicitações e agenda</a><a href="#pessoas">Cadastros</a></nav>{% endif %}
+{% if role=='admin' %}<nav aria-label="Atalhos"><a href="{{url_for('indicators')}}">Indicadores</a><a href="#equipe">Equipe</a><a href="#instituicoes">Instituições</a><a href="#convites">Convidar pessoa</a><a href="#pessoas">Cadastros</a><a href="#agenda">Solicitações e agenda ({{tickets|length}})</a></nav>{% endif %}
 <div class="grid"><div>
 {% if role in ['manager','member'] %}<section><h2>{{'Pedido institucional' if role=='manager' else 'Solicitar atendimento'}}</h2>
 <form action="{{ request.script_root }}/pedido" method="post">{{token()}}<label>Serviço<select name="service">{% for s in services %}<option>{{s}}</option>{% endfor %}</select></label><button class="primary">Registrar pedido</button></form><small>Aguarde a confirmação do horário pela RAFAHMED.</small></section>{% endif %}
@@ -55,7 +117,7 @@ nav{display:flex;gap:12px;flex-wrap:wrap;margin:0 0 24px}nav a,.zap{display:inli
 <section id="instituicoes"><details><summary>Instituições e vínculos ({{links|length}})</summary>
 {% for l in links %}<article><b>{{l.name}}</b><small>{{l.kind}} · Código local {{l.id}}</small>
 {% if l.company %}Diretório vinculado · {{l.company}}{% else %}Cadastro local{% endif %}
-<br><a href="{{request.script_root}}/?org={{l.id}}">Ver cadastros</a></article>{% endfor %}</details></section>
+<br><a href="{{request.script_root}}/?org={{l.id}}">Ver cadastros</a> · <a href="{{url_for('indicators',org=l.id)}}">Indicadores</a></article>{% endfor %}</details></section>
 <section><h2>Nova instituição</h2><form action="{{ request.script_root }}/instituicao" method="post">{{token()}}<label>Nome<input name="name" required></label><label>Tipo<select name="kind"><option>Empresa</option><option>Igreja</option></select></label><button>Salvar instituição</button></form></section>{% endif %}
 {% if role in ['admin','manager'] %}<section id="convites"><h2>Convidar pessoa</h2><form action="{{ request.script_root }}/convidar" method="post">{{token()}}
 {% if role=='admin' %}<label>Perfil<select name="role"><option value="manager">Gestor da instituição</option><option value="member">Colaborador ou membro</option><option value="staff">Profissional RAFAHMED</option></select></label>{{orgselect()}}<small>O profissional da RAFAHMED atende os pedidos que lhe forem atribuídos.</small>{% else %}<p>O participante ficará vinculado a {{orgs[0].name}}.</p>{% endif %}
@@ -82,4 +144,4 @@ nav{display:flex;gap:12px;flex-wrap:wrap;margin:0 0 24px}nav a,.zap{display:inli
 {% for action,label in [('cancelar','Confirmar cancelamento'),('concluir','Confirmar conclusão')] %}
 {% if action=='cancelar' or t.slot %}<form method="post" action="{{request.script_root}}/{{action}}">{{token()}}<input type="hidden" name="id" value="{{t.id}}"><button>{{label}}</button></form>{% endif %}
 {% endfor %}</details>{% endif %}</article>{% else %}Nenhum pedido até o momento.{% endfor %}</section></div></div>
-{% endif %}</main></html>
+{% endif %}</main>{% endif %}</html>
