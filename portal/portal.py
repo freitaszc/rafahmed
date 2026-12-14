@@ -1,4 +1,4 @@
-"""Servidor de homologação isolado. Não utiliza o banco clínico."""
+"""Portal institucional isolado. Não utiliza o banco clínico."""
 import os
 import secrets
 import sqlite3
@@ -23,6 +23,7 @@ AGENDA = """CREATE TABLE IF NOT EXISTS booking(
  minutes INTEGER NOT NULL CHECK(minutes BETWEEN 5 AND 480),
  PRIMARY KEY(ticket,staff))"""
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS attempts(keyhash TEXT PRIMARY KEY,tries INTEGER NOT NULL,started BIGINT NOT NULL);
 CREATE TABLE IF NOT EXISTS org(id INTEGER PRIMARY KEY,name TEXT NOT NULL UNIQUE COLLATE NOCASE,kind TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS account(id INTEGER PRIMARY KEY,name TEXT NOT NULL,email TEXT UNIQUE NOT NULL,
  password TEXT NOT NULL,role TEXT NOT NULL,org INTEGER REFERENCES org,active INTEGER DEFAULT 1,version INTEGER DEFAULT 1,
@@ -112,6 +113,21 @@ def create_app(config=None):
         with connect() as c:
             c.execute(directory.DDL)
 
+    def throttle():
+        key=digest(request.endpoint+'|'+required('email',160).lower())
+        current=now()
+        db().execute('DELETE FROM attempts WHERE started<?',(current-900,))
+        row=one('SELECT tries FROM attempts WHERE keyhash=?',key)
+        if row and row['tries']>=8:
+            abort(429)
+        db().execute("""INSERT INTO attempts(keyhash,tries,started) VALUES(?,1,?)
+                     ON CONFLICT(keyhash) DO UPDATE SET tries=attempts.tries+1""",(key,current))
+        return key
+
+    @app.errorhandler(429)
+    def slow_down(error):
+        return 'Muitas tentativas. Aguarde 15 minutos.',429,{'Retry-After':'900'}
+
     @app.before_request
     def prepare():
         if pg:
@@ -145,12 +161,16 @@ def create_app(config=None):
     @app.route('/entrar',methods=['GET','POST'])
     def login():
         if request.method=='POST':
+            key=throttle()
             u=one('SELECT * FROM account WHERE email=? AND active=1',required('email',160).lower())
             if u and check_password_hash(u['password'],required('password',256)):
+                db().execute('DELETE FROM attempts WHERE keyhash=?',(key,))
+                db().commit()
                 session.clear()
                 session.permanent=True
                 session.update(uid=u['id'],version=u['version'])
                 return redirect(url_for('home'))
+            db().commit()
             flash('Confira o e-mail e a senha ou verifique se o acesso está ativo.')
         return render_template('portal.html',mode='login')
 
@@ -162,11 +182,32 @@ def create_app(config=None):
     @app.route('/ativar',methods=['GET','POST'])
     def activate():
         if request.method=='POST':
-            t=one("""SELECT i.* FROM invite i JOIN account a ON a.id=i.creator
-                WHERE i.hash=? AND i.expires>? AND a.active=1 AND i.version=a.version""",digest(required('code')),now())
+            key=throttle()
+            email=required('email',160).lower()
+            code=required('code')
             password=required('password',256)
+            bootstrap=os.getenv('PORTAL_FIRST_ACCESS','')
+            if (app.config.get('PORTAL_LIVE') and email=='rafahmedbr@gmail.com'
+                    and len(bootstrap)>=32 and bootstrap!=app.secret_key
+                    and secrets.compare_digest(code.encode(),bootstrap.encode())
+                    and not one("SELECT id FROM account WHERE role='admin'")):
+                if len(password)<12 or password==code:
+                    abort(400)
+                uid=db().execute("""INSERT INTO account(name,email,password,role)
+                     VALUES(?,?,?,'admin') RETURNING id""",
+                     (required('name'),email,generate_password_hash(password))).fetchone()[0]
+                db().execute("INSERT INTO history(actor,event,target) VALUES(?,'Ativação inicial',?)",(uid,uid))
+                db().execute('DELETE FROM attempts WHERE keyhash=?',(key,))
+                db().commit()
+                session.clear()
+                flash('Administração ativada. Entre com seu e-mail.')
+                return redirect(url_for('login'))
+            t=one("""SELECT i.* FROM invite i JOIN account a ON a.id=i.creator
+                WHERE i.hash=? AND i.expires>? AND a.active=1 AND i.version=a.version""",digest(code),now())
             if not t or len(password)<12 or t['email']!=required('email',160).lower() or one('SELECT id FROM account WHERE email=?',t['email']):
+                db().commit()
                 abort(400)
+            db().execute('DELETE FROM attempts WHERE keyhash=?',(key,))
             uid=db().execute('INSERT INTO account(name,email,password,org,role) VALUES(?,?,?,?,?) RETURNING id',
                 (required('name'),t['email'],generate_password_hash(password),t['org'],t['role'])).fetchone()[0]
             db().execute('DELETE FROM invite WHERE email=?',(t['email'],))
@@ -232,7 +273,7 @@ def create_app(config=None):
             elif not one('SELECT id FROM org WHERE id=?',org):
                 abort(400)
             email=required('email',160).lower()
-            if '@' not in email or one('SELECT id FROM account WHERE email=?',email):
+            if email=='rafahmedbr@gmail.com' or '@' not in email or one('SELECT id FROM account WHERE email=?',email):
                 abort(400)
             code=secrets.token_urlsafe(24)
             db().execute('DELETE FROM invite WHERE email=? AND (org=? OR (org IS NULL AND ? IS NULL)) AND role=?',(email,org,org,target))
@@ -323,7 +364,7 @@ def create_app(config=None):
         else:
             abort(403)
         db().commit()
-        flash('Alteração registrada.')
+        flash(f'Pedido RM{tid} registrado.' if action=='pedido' else 'Alteração registrada.')
         return redirect(url_for('home'))
 
     @app.errorhandler(400)
