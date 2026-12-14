@@ -173,6 +173,7 @@ main>[role=status]{margin:0;padding:14px;background:#dbf3ec;text-align:center;fo
 <img src="/static/images/logocompleta.svg" alt="RAFAHMED">
 <div class="kicker">Portal institucional</div><nav aria-label="Menu do portal">
 {% for key,label,icon in menu %}<a href="{{url_for('home') if key=='agenda' and request.args.get('estado') else ''}}#{{key}}" {% if key=='inicio' %}class="active"{% endif %}>{{ico(icon)}}{{label}}</a>{% endfor %}
+{% if manage or member %}<a href="{{url_for('ambiente')}}">{{ico('inbox')}}{{'Pesquisas' if member else 'Ambiente de trabalho'}}</a>{% endif %}
 {% if manage %}<a href="{{url_for('indicators')}}">{{ico('chart')}}Indicadores</a>{% endif %}
 </nav></aside>
 <div class="work"><div class="topline"><strong>{{roles[role]}}{% if role=='manager' %} · {{orgs[0].name}}{% endif %}</strong>
@@ -214,6 +215,7 @@ main>[role=status]{margin:0;padding:14px;background:#dbf3ec;text-align:center;fo
 {% else %}<div class="empty"><i>{{ico('calendar')}}</i><b>Agenda livre</b><small>Os horários confirmados aparecerão aqui.</small></div>{% endfor %}
 </section><section><h2>Acesso rápido</h2><div class="shortcuts">
 {% for key,label,icon in menu if key in ['equipe','convites','pessoas','pedido','agenda'] %}<a href="{{url_for('home') if key=='agenda' and request.args.get('estado') else ''}}#{{key}}"><i>{{ico(icon)}}</i>{{label}}</a>{% endfor %}
+{% if manage or member %}<a href="{{url_for('ambiente')}}">{{ico('inbox')}}{{'Pesquisas' if member else 'Ambiente de trabalho'}}</a>{% endif %}
 {% if manage %}<a href="{{url_for('indicators')}}"><i>{{ico('chart')}}</i>Indicadores e relatório</a>{% endif %}
 </div></section></div>
 </div>
