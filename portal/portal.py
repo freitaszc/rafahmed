@@ -6,7 +6,7 @@ import re
 from urllib.parse import quote
 import secrets
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
 from zoneinfo import ZoneInfo
 import click
@@ -54,7 +54,7 @@ AGENDA = """CREATE TABLE IF NOT EXISTS booking(
 REFER_SERVICE = 'Solicitar atendimento para um colaborador'
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS attempts(keyhash TEXT PRIMARY KEY,tries INTEGER NOT NULL,started BIGINT NOT NULL);
-CREATE TABLE IF NOT EXISTS org(id INTEGER PRIMARY KEY,name TEXT NOT NULL UNIQUE COLLATE NOCASE,kind TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS org(id INTEGER PRIMARY KEY,name TEXT NOT NULL UNIQUE COLLATE NOCASE,kind TEXT NOT NULL,contract_start DATE,contract_end DATE,contract_terms TEXT NOT NULL DEFAULT '{}',contract_revision INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS account(id INTEGER PRIMARY KEY,name TEXT NOT NULL,email TEXT UNIQUE NOT NULL,
  password TEXT NOT NULL,role TEXT NOT NULL,org INTEGER REFERENCES org,active INTEGER DEFAULT 1,version INTEGER DEFAULT 1,
  CHECK((role IN ('member','manager') AND org IS NOT NULL) OR (role IN ('admin','staff') AND org IS NULL)));
@@ -94,6 +94,32 @@ def required(k,n=100):
 def audit(event,org,target):
     db().execute('INSERT INTO history(actor,event,org,target) VALUES(?,?,?,?)',
                  (g.user['id'],event,org,target))
+
+LIMITS={'dds':'DDS','training':'Treinamento','talk':'Palestra','campaign':'Campanha','consult':'Consultas institucionais'}
+
+def contract_cards(orgs,tickets,today):
+    cards={}
+    for org in orgs:
+        start,end=org['contract_start'],org['contract_end']
+        status='Sem vigência'
+        remaining=None
+        if start and end:
+            start,end=date.fromisoformat(str(start)),date.fromisoformat(str(end))
+            remaining=(end-today).days
+            status=('Futuro' if start>today else 'Encerrado' if remaining<=0 else
+                    'Renovar em breve' if remaining<=30 else 'Vigente')
+        cards[org['id']]=dict(org=org,start=start,end=end,status=status,remaining=remaining,
+            limits=json.loads(org['contract_terms']),used={k:0 for k in LIMITS})
+    for t in tickets:
+        if t['kind']!='institution' or t['state']!='Concluído' or not t['slot']:
+            continue
+        card=cards.get(t['org'])
+        if not card or not card['start'] or not str(card['start'])<=t['slot'][:10]<str(card['end']):
+            continue
+        for k,label in LIMITS.items():
+            if t['service']==label or (k=='consult' and t['service'] in CONSULTATIONS):
+                card['used'][k]+=1
+    return sorted(cards.values(),key=lambda c:(c['status']!='Renovar em breve',c['end'] or date.max,c['org']['name']))
 
 def create_app(config=None):
     app=Flask(__name__)
@@ -441,7 +467,8 @@ def create_app(config=None):
             recipients=db().execute("SELECT id,name,email FROM account WHERE org=? AND role='member' AND active=1 ORDER BY name,email",(u['org'],)).fetchall()
         if role=='member':
             referral=one("SELECT ref FROM referral WHERE member=? AND org=? AND created>?",u['id'],u['org'],now()-30*86400)
-        return render_template('portal.html',recipients=recipients,referral=referral,refer_service=REFER_SERVICE,pending=pending,booked=booked,program=program,programs=PROGRAMS,queued=queued,
+        cards=contract_cards(orgs,tickets,today.date()) if role in ('admin','manager') else []
+        return render_template('portal.html',contracts=cards,limit_labels=LIMITS,recipients=recipients,referral=referral,refer_service=REFER_SERVICE,pending=pending,booked=booked,program=program,programs=PROGRAMS,queued=queued,
                                mail_ready=not session.get('practice') and email_ready(),local_now=today.strftime('%Y-%m-%d %H:%M'),team=team,contacts=contacts,notices=notices,mode='home' ,links=links,roles=ROLES,orgs=orgs,people=people,staff=staff,tickets=tickets,
                                events=events,activities=ACTIVITIES,consultations=PERSONAL,services=GROUP[:-len(CONSULTATIONS)]+('Solicitar consultas',REFER_SERVICE) if role=='manager' else PERSONAL,q=q)
 
@@ -498,6 +525,32 @@ def create_app(config=None):
     def change(action):
         u=g.user
         role=u['role']
+        if action=='contrato' and role=='admin':
+            org=request.form.get('org',type=int)
+            revision=request.form.get('revision',type=int)
+            try:
+                start=date.fromisoformat(required('start'))
+                end=date.fromisoformat(required('end'))
+            except ValueError:
+                abort(400)
+            if not org or not 0<org<2147483648 or revision is None or not 0<=revision<2147483647 or end<=start:
+                abort(400)
+            limits={}
+            for key in LIMITS:
+                count=request.form.get(key,'').strip()
+                if count:
+                    if not re.fullmatch('[0-9]{1,6}',count):
+                        abort(400)
+                    limits[key]=int(count)
+            changed=db().execute('''UPDATE org SET contract_start=?,contract_end=?,contract_terms=?,
+                contract_revision=contract_revision+1 WHERE id=? AND contract_revision=?''',
+                (start.isoformat(),end.isoformat(),json.dumps(limits),org,revision))
+            if not changed.rowcount:
+                abort(409)
+            audit(f'Contrato · {start:%d/%m/%Y} a {end:%d/%m/%Y} · revisão {revision+1}',org,u['id'])
+            db().commit()
+            flash('Contrato atualizado.')
+            return redirect(url_for('home',_anchor='contratos'))
         if action=='instituicao' and role=='admin':
             kind=required('kind')
             if kind not in ('Empresa','Igreja'):

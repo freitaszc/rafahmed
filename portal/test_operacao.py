@@ -145,3 +145,23 @@ class Operation(unittest.TestCase):
                 post(person,'pedido',409,ref=ref,decision='accept',service='Psicologia')
                 self.assertIn('<b>Psicologia</b>',person.get('/portal/').text)
                 self.assertNotIn('<b>Psicologia</b>',manager.get('/portal/').text)
+            fields=dict(org=1,revision=0,start='2027-01-01',end='2028-01-01',training=5,dds=8)
+            post(manager,'contrato',403,**fields)
+            post(admin,'contrato',400,**dict(fields,end='2026-01-01'))
+            post(admin,'contrato',400,**dict(fields,dds=-1))
+            post(admin,'contrato',**fields)
+            post(admin,'contrato',409,**fields)
+            self.assertIn('01/01/2028',manager.get('/portal/').text)
+            self.assertNotIn('01/01/2028',other.get('/portal/').text)
+            self.assertNotIn('Salvar contrato',manager.get('/portal/').text)
+
+    def test_contract_windows(self):
+        from portal.portal import contract_cards
+        from datetime import date
+        org=dict(id=4,name='Demo',contract_start='2027-01-01',contract_end='2028-01-01',contract_terms='{"dds":4}')
+        ticket=dict(kind='institution',service='DDS',state='Concluído',slot='2027-01-01 09:00',org=4)
+        rows=[ticket,dict(ticket,slot='2028-01-01 09:00'),dict(ticket,state='Cancelado'),dict(ticket,kind='individual')]
+        for day,label in [('2026-12-31','Futuro'),('2027-01-01','Vigente'),('2027-12-02','Renovar em breve'),('2028-01-01','Encerrado')]:
+            card=contract_cards([org],rows,date.fromisoformat(day))[0]
+            self.assertEqual(card['status'],label)
+            self.assertEqual(card['used']['dds'],1)
