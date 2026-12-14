@@ -1,0 +1,12 @@
+{
+  "name": "RAFAHMED Portal institucional",
+  "short_name": "RAFAHMED",
+  "lang":"pt-BR",
+  "id":"/portal/",
+  "start_url":"/portal/",
+  "scope":"/portal/",
+  "display":"standalone",
+  "theme_color":"#105d63",
+  "background_color":"#f3f6f9",
+  "icons":[{"src":"/static/images/logo.png","sizes":"500x500","type":"image/png"}]
+}
