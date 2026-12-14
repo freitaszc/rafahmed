@@ -1,4 +1,5 @@
 <!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#105d63"><link rel="manifest" href="{{url_for('static',filename='portal.webmanifest')}}"><link rel="apple-touch-icon" href="/static/images/logo.png">
 <title>RAFAHMED | Portal institucional</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f3f6fa;color:#133459;font:16px/1.5 system-ui}
@@ -90,7 +91,7 @@ body{margin:0;background:#f2f6f7;color:#153452;font-family:Arial,Helvetica,sans-
 <main><div class="notice">{% if config.PORTAL_LIVE %}Portal institucional · Acesso por convite. Não registre sintomas, diagnósticos ou documentos clínicos. Acompanhe seus pedidos pelo painel. Não há envio automático de e-mail.{% else %}Homologação privada. Use somente dados fictícios. Nenhum e-mail é enviado.{% endif %}</div>
 {% for m in get_flashed_messages() %}<p role="status">{{m}}</p>{% endfor %}
 {% if mode=='error' %}<section><h2>{{ {400:'Confira os campos ou a validade do convite.',403:'Acesso não autorizado ou sessão expirada.',409:'Registro duplicado ou horário indisponível.'}[status] }}</h2><a href="{{ request.script_root }}/">Voltar</a></section>
-{% elif mode=='code' %}<section class="entry"><h2>Convite individual</h2><p>Copie o código agora. Ele vale por 24 horas e só pode ser usado uma vez.</p><p><code>{{code}}</code></p><p>Abra <a href="{{ request.script_root }}/ativar">Ativar acesso</a> em outro navegador com o e-mail convidado.</p><a href="{{ request.script_root }}/">Voltar ao painel</a></section>
+{% elif mode=='code' %}<section class="entry"><h2>Convite individual</h2><p>{{address}} · {{profile}}</p><p>Copie o código agora. Ele vale por 24 horas e só pode ser usado uma vez.</p><p><code>{{code}}</code></p><p>Abra <a href="{{ request.script_root }}/ativar">Ativar acesso</a> em outro navegador com o e-mail convidado.</p><a href="{{ request.script_root }}/">Voltar ao painel</a></section>
 {% else %}
 {% set role=g.user.role %}
 {% set manage=role in ('admin','manager') %}
@@ -202,17 +203,18 @@ main>[role=status]{margin:0;padding:14px;background:#dbf3ec;text-align:center;fo
 <use href="#tree" transform="translate(52 251) scale(1.35)"/><use href="#tree" transform="translate(100 275) scale(.94)"/><use href="#tree" transform="translate(137 285) scale(.58)"/><use href="#tree" transform="translate(440 293) scale(1.25)"/><use href="#tree" transform="translate(399 286) scale(.68)"/>
 </svg>
 <div class="kicker">{{'Painel administrativo' if admin else 'Área do gestor' if manage else 'Área do participante' if member else 'Área profissional'}}</div>
-<h1>Olá, {{g.user.name}}</h1>
+<h1>Olá, {{g.user.name}}</h1>{% if program %}<b>Programa {{program.program}}</b>{% endif %}
 <p>{{'Organize a agenda, acompanhe pedidos e gerencie a equipe e as instituições.' if admin else 'Acompanhe os pedidos da sua instituição e planeje as próximas atividades.' if manage else 'Solicite atendimento e acompanhe a confirmação dos seus horários.' if member else 'Consulte as atividades atribuídas a você e confira os horários de Brasília.'}}</p>
 {% if admin %}<a class="action" href="#instituicoes">{{ico('plus')}}Nova instituição</a>{% elif role=='staff' %}<a class="action" href="{{url_for('home')}}#agenda">{{ico('calendar')}}Minha agenda</a>{% else %}<a class="action" href="#pedido">{{ico('plus')}}{{'Solicitar atendimento' if member else 'Novo pedido'}}</a>{% endif %}
 </section>
 <div class="numbers">
-{% for title,value,icon,link in [('Aguardando agenda',waiting|length,'inbox','Recebido'),('Agendados',scheduled|length,'calendar','Agendado'),('Concluídos',finished|length,'done','Concluído'),('Todos os pedidos',tickets|length,'chart','')] %}
+{% for title,value,icon,link in [('Recebidos',waiting|length,'inbox','Recebido'),('Agendados',scheduled|length,'calendar','Agendado'),('Concluídos',finished|length,'done','Concluído'),('Todos os pedidos',tickets|length,'chart','')] %}
 <a href="{{url_for('home',estado=link)}}#agenda"><b>{{value}}</b><i>{{ico(icon)}}</i><span>{{title}}</span></a>{% endfor %}
 </div>
 <div class="bottomgrid"><section><div class="blockhead"><h2>Agenda</h2><a href="{{url_for('home',estado='Agendado')}}#agenda">Ver agenda</a></div>
-{% for t in scheduled[:4] %}<article><small>{{t.slot[8:10]}}/{{t.slot[5:7]}}/{{t.slot[:4]}} às {{t.slot[11:]}} · {{t.duration}} min</small><b>{{t.service}}</b><small>{{t.institution}} · {{t.professional}}</small></article>
-{% else %}<div class="empty"><i>{{ico('calendar')}}</i><b>Agenda livre</b><small>Os horários confirmados aparecerão aqui.</small></div>{% endfor %}
+{% set upcoming=scheduled|selectattr('slot','ge',local_now)|list %}
+{% for t in upcoming[:4] %}<article><small>{{t.slot[8:10]}}/{{t.slot[5:7]}}/{{t.slot[:4]}} às {{t.slot[11:]}} · {{t.duration}} min</small><b>{{t.service}}</b><small>{{t.institution}} · {{t.professional}}</small></article>
+{% else %}<div class="empty"><i>{{ico('calendar')}}</i><b>Nenhum horário futuro</b><small>Os horários confirmados aparecerão aqui.</small></div>{% endfor %}
 </section><section><h2>Acesso rápido</h2><div class="shortcuts">
 {% for key,label,icon in menu if key in ['equipe','convites','pessoas','pedido','agenda'] %}<a href="{{url_for('home') if key=='agenda' and request.args.get('estado') else ''}}#{{key}}"><i>{{ico(icon)}}</i>{{label}}</a>{% endfor %}
 {% if manage or member %}<a href="{{url_for('ambiente')}}">{{ico('inbox')}}{{'Pesquisas' if member else 'Ambiente de trabalho'}}</a>{% endif %}
@@ -221,29 +223,36 @@ main>[role=status]{margin:0;padding:14px;background:#dbf3ec;text-align:center;fo
 </div>
 <div class="workspacegrid"><div>
 {% if role in ['manager','member'] %}<section id="pedido"><h2>{{'Pedido institucional' if role=='manager' else 'Solicitar atendimento'}}</h2>
-<form action="{{ request.script_root }}/pedido" method="post">{{token()}}<label>Serviço<select name="service">{% for s in services %}<option>{{s}}</option>{% endfor %}</select></label><button class="primary">Registrar pedido</button></form><small>Aguarde a confirmação do horário pela RAFAHMED.</small></section>{% endif %}
+<form action="{{ request.script_root }}/pedido" method="post">{{token()}}<label>Serviço<select name="service">{% for s in services %}<option>{{s}}</option>{% endfor %}</select></label><details><summary>Data e turno de preferência</summary><small>Opcional. A data depende de confirmação.</small><label>Data<input type="date" name="day" min="{{local_now[:10]}}"></label><label>Turno para a data escolhida<select name="period">{% for part in ('Flexível','Manhã','Tarde','Noite') %}<option>{{part}}</option>{% endfor %}</select></label></details><button class="primary">Registrar pedido</button></form><small>Confira o andamento em Solicitações. A preferência de data não reserva um horário.</small></section>{% endif %}
 {% if role=='admin' %}
 <section id="equipe"><h2>Equipe RAFAHMED</h2>
-<p>Cadastre o contato. Depois que o profissional ativar o convite, vincule a conta aqui para habilitar os avisos da agenda.</p>
+<p>Cadastre o contato e gere um convite de profissional com o mesmo e-mail. Na ativação, a conta será vinculada automaticamente. Confira o telefone antes de enviar um aviso.</p>
 {% for c in contacts|list + [none] %}
 <details><summary>{{c.name if c else 'Adicionar profissional'}}
 {% if c %}<small>{{'Celular final ' ~ c.phone[-4:] if c.phone else 'Sem celular'}} · {{'Conta ativa vinculada' if c.staff in staff|map(attribute='id')|list else 'Sem conta ativa vinculada'}}</small>{% endif %}</summary>
 <form method="post" action="{{request.script_root}}/equipe">{{token()}}
 {% if c %}<input type="hidden" name="contact" value="{{c.id}}">{% endif %}
-{% if c and c.email %}<p><small>E-mail de contato</small>{{c.email}}</p>{% endif %}
+<label>E-mail profissional<input type="email" name="email" maxlength="160" value="{{c.email or '' if c else ''}}"></label>
 <label>Nome profissional<input name="name" required maxlength="100" value="{{c.name if c else ''}}"></label>
 <label>WhatsApp com DDD<input type="tel" name="phone" maxlength="22" value="{{c.phone or '' if c else ''}}"></label>
 <label>Conta profissional<select name="staff"><option value="">Sem vínculo</option>
 {% for a in staff %}<option value="{{a.id}}" {% if c and a.id==c.staff %}selected{% endif %}>{{a.name}} · {{a.email}}</option>{% endfor %}</select></label>
 <button class="primary">Salvar contato</button></form></details>{% endfor %}</section>
 <section id="instituicoes"><details open><summary>Instituições e vínculos ({{links|length}})</summary>
-{% for l in links %}<article><b>{{l.name}}</b><small>{{l.kind}} · Código local {{l.id}}</small>
+{% for l in links %}<article><b>{{l.name}}</b><small>{{l.kind}} · Código local {{l.id}}{% if l.program %} · {{l.program}}{% endif %}</small>
 {% if l.company %}Diretório vinculado · {{l.company}}{% else %}Cadastro local{% endif %}
+{% if l.kind=='Igreja' %}<details><summary>Programa da igreja</summary><form method="post" action="{{request.script_root}}/programa">{{token()}}<input type="hidden" name="org" value="{{l.id}}"><label>Programa<select name="program"><option value="">Sem programa definido</option>{% for item in programs %}<option {% if item==l.program %}selected{% endif %}>{{item}}</option>{% endfor %}</select></label><button>Salvar programa</button></form></details>{% endif %}
 <br><a href="{{request.script_root}}/?org={{l.id}}#pessoas">Ver cadastros</a> · <a href="{{url_for('indicators',org=l.id)}}">Indicadores</a></article>{% endfor %}</details></section>
-<section id="nova"><h2>Nova instituição</h2><form action="{{ request.script_root }}/instituicao" method="post">{{token()}}<label>Nome<input name="name" required></label><label>Tipo<select name="kind"><option>Empresa</option><option>Igreja</option></select></label><button>Salvar instituição</button></form></section>{% endif %}
+<section id="nova"><h2>Nova instituição</h2><form action="{{ request.script_root }}/instituicao" method="post">{{token()}}<label>Nome<input name="name" required></label><label>Tipo<select name="kind"><option>Empresa</option><option>Igreja</option></select></label><label>Programa (somente para igrejas)<select name="program"><option value="">Sem programa definido</option>{% for item in programs %}<option>{{item}}</option>{% endfor %}</select></label><button>Salvar instituição</button></form></section>{% endif %}
 {% if role in ['admin','manager'] %}<section id="convites"><h2>Convidar pessoa</h2><form action="{{ request.script_root }}/convidar" method="post">{{token()}}
 {% if role=='admin' %}<label>Perfil<select name="role"><option value="manager">Gestor da instituição</option><option value="member">Colaborador ou membro</option><option value="staff">Profissional RAFAHMED</option></select></label>{{orgselect()}}<small>O profissional da RAFAHMED atende os pedidos que lhe forem atribuídos.</small>{% else %}<p>O participante ficará vinculado a {{orgs[0].name}}.</p>{% endif %}
-<label>E-mail individual<input name="email" type="email" required></label><button class="primary">Gerar convite</button></form></section>
+<label>E-mail individual<input name="email" type="email" required></label><button class="primary">Gerar convite</button></form>
+<p><small>Entregue o código diretamente à pessoa convidada. O portal não envia convites automaticamente.</small></p>
+<h2>Convites pendentes ({{pending|length}})</h2>
+{% for address,profile,inst,institution,expires in pending %}
+<article><b>{{address}}</b><small>{{roles[profile]}} · {{institution}} · Válido até {{expires}} (Brasília)</small>
+<details><summary>Revogar convite</summary><form action="{{request.script_root}}/revogar" method="post">{{token()}}<input type="hidden" name="email" value="{{address}}"><input type="hidden" name="role" value="{{profile}}"><input type="hidden" name="org" value="{{inst}}"><button>Confirmar revogação</button></form></details></article>
+{% else %}<small>Nenhum convite ativo aguardando cadastro.</small>{% endfor %}</section>
 <section id="historico"><details open><summary>Histórico de acessos</summary>{% for e in events %}<article>{{e.event}} · {{e.target}}<small>{{e.actor}} · {{e.created}} UTC</small></article>{% else %}Sem alterações.{% endfor %}</details></section>
 {% endif %}
 </div><div>
@@ -259,16 +268,21 @@ main>[role=status]{margin:0;padding:14px;background:#dbf3ec;text-align:center;fo
 <small>Horário de Brasília.{% if role=='staff' %} Somente atividades atribuídas a você.{% endif %}</small>
 <nav class="tabs" aria-label="Filtrar solicitações">{% for state in ['']+states %}<a class="{{'chosen' if state==pick}}" href="{{url_for('home',estado=state)}}#agenda">{{state or 'Todos'}}</a>{% endfor %}</nav>
 {% for t in (scheduled if pick=='Agendado' else tickets) if not pick or t.state==pick %}<article><small class="pill {{'received' if t.state=='Recebido' else 'complete' if t.state=='Concluído'}}">RM{{t.id}} · {{t.state}}</small><br><b>{{t.service}}</b><p>{{t.institution}}{% if role in ['admin','staff'] %} · {{t.requester}}{% endif %}</p>
+{% if t.day and t.state=='Recebido' %}<p><small>Preferência de data · {{t.day[8:]}}/{{t.day[5:7]}}/{{t.day[:4]}} · {{t.period}}</small></p>{% endif %}
+{% if t.state=='Recebido' and admin and t.id in queued %}<small>Aviso por e-mail pendente</small>{% if mail_ready %}<form action="{{request.script_root}}/avisar" method="post">{{token()}}<input type="hidden" name="id" value="{{t.id}}"><button>Reenviar aviso à RAFAHMED</button></form>{% endif %}{% endif %}
+{% if role in ('member','manager') and t.state=='Recebido' and not mail_ready %}<p><a href="mailto:rafahmedbr@gmail.com?subject=RAFAHMED%20RM{{t.id}}&amp;body=Favor%20conferir%20o%20pedido%20RM{{t.id}}%20no%20portal.">Abrir e-mail para avisar a RAFAHMED</a></p>{% endif %}
 {% if t.slot %}{{t.slot[8:10]}}/{{t.slot[5:7]}}/{{t.slot[:4]}} às {{t.slot[11:]}} · Brasília · {{t.duration}} min · {{t.professional}}{% for person in team.get(t.id,[]) %}, {{person}}{% endfor %}{% endif %}
 {% if role=='admin' and notices.get(t.id) %}<p><small>Confira o destinatário e confirme o envio no WhatsApp.</small></p>
 {% for name,last,url in notices[t.id] %}<p><a class="zap" href="{{url}}" target="_blank" rel="noopener noreferrer">Abrir WhatsApp de {{name}} · {{last}}</a></p>{% endfor %}{% endif %}
 {% if role=='admin' and t.state in ('Recebido','Agendado') %}
+{% if not staff %}<p>É necessário um profissional ativo para agendar. Confira os <a href="#convites">convites pendentes</a>.</p>{% endif %}
+{% if t.service=='Relatório institucional' and t.state=='Recebido' %}<details><summary>Registrar entrega do relatório</summary><form method="post" action="{{request.script_root}}/concluir">{{token()}}<input type="hidden" name="id" value="{{t.id}}"><label><input style="width:auto" required name="delivered" value="yes" type="checkbox"> Confirmei a entrega ao responsável autorizado.</label><button>Concluir solicitação</button></form></details>{% endif %}
 <details><summary>{{'Reagendar e definir a equipe' if t.slot else 'Definir horário e profissional'}}</summary>
-<form method="post" action="{{ request.script_root }}/{{'reagendar' if t.slot else 'agendar'}}">{{token()}}<input type="hidden" name="id" value="{{t.id}}">{% if t.service=='Treinamento' %}<fieldset><legend>Equipe do treinamento</legend>{% for a in staff %}<label><input style="width:auto" type="checkbox" name="staff" value="{{a.id}}"> {{a.name}}</label>{% endfor %}</fieldset>{% else %}<label>Profissional<select name="staff" required><option value="">Selecione</option>{% for a in staff %}<option value="{{a.id}}">{{a.name}}</option>{% endfor %}</select></label>{% endif %}<label>Duração em minutos<input type="number" min="5" max="480" name="duration" value="{{t.duration}}" required></label><label>Data e horário de Brasília<input type="datetime-local" name="slot" required></label><button>{{'Confirmar nova agenda' if t.slot else 'Agendar'}}</button></form>
+<form method="post" action="{{ request.script_root }}/{{'reagendar' if t.slot else 'agendar'}}">{{token()}}<input type="hidden" name="id" value="{{t.id}}">{% if t.service=='Treinamento' %}<fieldset><legend>Equipe do treinamento</legend>{% for a in staff %}<label><input style="width:auto" type="checkbox" name="staff" value="{{a.id}}" {% if a.id in booked.get(t.id,[]) %}checked{% endif %}> {{a.name}}</label>{% endfor %}</fieldset>{% else %}<label>Profissional<select name="staff" required><option value="">Selecione</option>{% for a in staff %}<option value="{{a.id}}" {% if t.staff==a.id %}selected{% endif %}>{{a.name}}</option>{% endfor %}</select></label>{% endif %}<label>Duração em minutos<input type="number" min="5" max="480" name="duration" value="{{t.duration}}" required></label><label>Data e horário de Brasília<input type="datetime-local" name="slot" min="{{local_now|replace(' ','T')}}" required></label><button>{{'Confirmar nova agenda' if t.slot else 'Agendar'}}</button></form>
 </details>
 <details><summary>Atualizar situação</summary>
 {% for action,label in [('cancelar','Confirmar cancelamento'),('concluir','Confirmar conclusão')] %}
 {% if action=='cancelar' or t.slot %}<form method="post" action="{{request.script_root}}/{{action}}">{{token()}}<input type="hidden" name="id" value="{{t.id}}"><button>{{label}}</button></form>{% endif %}
 {% endfor %}</details>{% endif %}</article>{% else %}Nenhum pedido nesta seleção.{% endfor %}</section></div></div>
-<div class="note">{{ico('lock')}}<span>Acesso por convite. Não registre sintomas, diagnósticos ou documentos clínicos. Acompanhe os pedidos pelo painel. Não há envio automático de e-mail.</span></div>
+<div class="note">{{ico('lock')}}<span>Acesso por convite. Não registre sintomas, diagnósticos ou documentos clínicos. Acompanhe os pedidos pelo painel. {% if not mail_ready %}O envio automático de avisos está desativado.{% endif %}</span></div>
 </div></div></div>{% endif %}</main>{% endif %}</html>
