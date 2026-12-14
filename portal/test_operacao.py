@@ -1,0 +1,78 @@
+import json, os, re, sys, tempfile, unittest
+from pathlib import Path
+from unittest.mock import patch
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from portal.portal import create_app, notify_office
+from flask import Flask
+from werkzeug.middleware.dispatcher import DispatcherMiddleware
+
+class Operation(unittest.TestCase):
+    def test_mail_privacy(self):
+        with patch.dict(os.environ,{'RAFAH_RESEND_KEY':'fake','RAFAH_MAIL_FROM':'test@example.org'}),patch('portal.portal.http.client.HTTPSConnection') as mail:
+            server=mail.return_value
+            server.getresponse.return_value.status=200
+            server.getresponse.return_value.read.return_value=b'{"id":"test"}'
+            self.assertTrue(notify_office(23))
+            payload=json.loads(server.request.call_args.args[2])
+            self.assertEqual(payload['to'],['rafahmedbr@gmail.com'])
+            self.assertIn('RM23',payload['text'])
+            self.assertNotIn('Consulta',payload['text'])
+            server.request.side_effect=TimeoutError()
+            self.assertFalse(notify_office(24))
+
+    def test_mounted_workflow(self):
+        with tempfile.TemporaryDirectory() as tmp,patch.dict(os.environ,{'RAFAH_RESEND_KEY':''}):
+            path=os.getenv('PORTAL_OPS_TEST_URL') or tmp+'/temp.db'
+            app=create_app(dict(TESTING=True,SECRET_KEY='w'*48,DATABASE=path,SESSION_COOKIE_PATH='/portal',SESSION_COOKIE_SECURE=False))
+            pwd='only-example-1234'
+            outcome=app.test_cli_runner().invoke(args=['init-portal','office@example.org','--password',pwd])
+            self.assertEqual(outcome.exit_code,0,str(outcome.exception))
+            host=Flask('host')
+            host.wsgi_app=DispatcherMiddleware(host.wsgi_app,{'/portal':app})
+            def post(c,url,status=302,**fields):
+                h=c.get('/portal/entrar' if url in ('entrar','ativar') else '/portal/').text
+                fields['csrf']=re.search('name="csrf" value="([^"]+)"',h)[1]
+                r=c.post('/portal/'+url,data=fields)
+                self.assertEqual(r.status_code,status,url)
+                if status==302:
+                    self.assertTrue(r.location.startswith('/portal/'))
+                return r.text
+            admin=host.test_client()
+            with admin.get('/portal/static/portal.webmanifest') as manifest:
+                self.assertEqual(manifest.status_code,200)
+            post(admin,'entrar',email='office@example.org',password=pwd)
+            post(admin,'instituicao',name='Igreja Teste',kind='Igreja',program='PastoreAR')
+            post(admin,'instituicao',name='Empresa Teste',kind='Empresa')
+            post(admin,'programa',400,org=2,program='Comunhão')
+            post(admin,'programa',org=1,program='Servir')
+            post(admin,'equipe',name='Equipe A',phone='31900000000',email='worker@example.org')
+            def activate(role,email,org):
+                message=post(admin,'convidar',200,role=role,email=email,org=org)
+                code=re.search('<code>(.*?)</code>',message)[1]
+                self.assertIn('Convites pendentes (1)',admin.get('/portal/').text)
+                c=host.test_client()
+                post(c,'ativar',name='Teste',email=email,code=code,password=pwd)
+                post(c,'entrar',email=email,password=pwd)
+                return c
+            staff=activate('staff','worker@example.org','')
+            self.assertIn('Conta ativa vinculada',admin.get('/portal/').text)
+            manager=activate('manager','manager@example.org',1)
+            other=activate('manager','other@example.org',2)
+            self.assertIn('Programa Servir',manager.get('/portal/').text)
+            self.assertNotIn('Igreja Teste',other.get('/portal/').text)
+            post(manager,'convidar',200,email='new@example.org')
+            self.assertNotIn('new@example.org',other.get('/portal/').text)
+            post(other,'revogar',403,email='new@example.org',role='member',org=1)
+            post(manager,'revogar',email='new@example.org',role='member',org=1)
+            self.assertNotIn('new@example.org',manager.get('/portal/').text)
+            post(manager,'pedido',service='Campanha')
+            post(manager,'pedido',day='2099-01-02',period='Manhã',service='Relatório institucional')
+            self.assertIn('02/01/2099 · Manhã',admin.get('/portal/').text)
+            self.assertNotIn('02/01/2099',other.get('/portal/').text)
+            self.assertNotIn('02/01/2099',staff.get('/portal/').text)
+            with patch('portal.portal.notify_office',return_value=True):
+                post(admin,'avisar',id=2)
+                post(admin,'avisar',409,id=2)
+            post(admin,'concluir',400,id=2)
+            post(admin,'concluir',id=2,delivered='yes')
+            self.assertIn('RM2 · Concluído',manager.get('/portal/').text)
