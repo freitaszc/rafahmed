@@ -6,7 +6,7 @@
 @media print{body{background:white;font-size:12px;print-color-adjust:exact}main{max-width:none;padding:0}form,button,details,a,.screen,[role=status]{display:none}section,aside{padding:12px}article{padding:9px 0}.bar{height:9px}}
 </style>
 {% macro hidden(action,cycle=0) %}<input type="hidden" name="csrf" value="{{session.csrf}}"><input type="hidden" name="org" value="{{org}}"><input type="hidden" name="cycle" value="{{cycle}}"><input type="hidden" name="action" value="{{action}}">{% endmacro %}
-<main><header><img src="/static/images/logocompleta.svg" alt="RAFAHMED"><a href="{{url_for('home')}}">Voltar ao painel</a></header>
+<main>{% if session.practice %}<strong>Simulação ativa · Dados de teste</strong>{% endif %}<header><img src="/static/images/logocompleta.svg" alt="RAFAHMED"><a href="{{url_for('home')}}">Voltar ao painel</a></header>
 {% for msg in get_flashed_messages() %}<p role="status">{{msg}}</p>{% endfor %}
 <aside><small>RAFAHMED · Pesquisa coletiva · Versão 1</small><h1>Ambiente de trabalho</h1><b>{{name or 'Selecione uma instituição'}}</b></aside>
 {% if admin %}<section class="screen">{% if orgs %}<form><label>Instituição<select name="org" required><option value="">Selecione</option>{% for o in orgs %}<option value="{{o.id}}" {% if o.id==org %}selected{% endif %}>{{o.name}}</option>{% endfor %}</select></label><button>Abrir instituição</button></form>{% else %}<h2>Cadastre a primeira instituição</h2><a href="{{url_for('home')}}#instituicoes">Abrir Instituições</a>{% endif %}</section>{% endif %}

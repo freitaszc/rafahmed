@@ -5,7 +5,7 @@
 @media(max-width:680px){.cards{grid-template-columns:1fr 1fr}.grid{display:block}article,section{padding:16px;margin-bottom:8px}}
 @media print{body{background:white;font-size:12px;print-color-adjust:exact}main{padding:0}form,a,.tools{display:none}.grid{display:grid}.cards{grid-template-columns:repeat(4,1fr)}article,section{border:1px solid #ccdadd}article,.date,.bar{break-inside:avoid}}
 </style>
-<main><header><img src="/static/images/logocompleta.svg" alt="RAFAHMED" width="140" height="140" style="display:block;margin:-25px 0"><a href="{{url_for('home')}}">Voltar ao painel</a></header>
+<main>{% if session.practice %}<strong>Simulação ativa · Dados de teste</strong>{% endif %}<header><img src="/static/images/logocompleta.svg" alt="RAFAHMED" width="140" height="140" style="display:block;margin:-25px 0"><a href="{{url_for('home')}}">Voltar ao painel</a></header>
 <p>Indicadores institucionais</p><h1>{{institution}}</h1>
 <small>{{'Pedidos de ' ~ month[5:] ~ '/' ~ month[:4] if month else 'Todo o histórico de pedidos'}} · Emitido em {{issued}} · Horário de Brasília</small>
 <form>{% if admin %}<label>Instituição<select name="org"><option value="">Todas as instituições</option>{% for o in orgs %}<option value="{{o.id}}" {% if org==o.id %}selected{% endif %}>{{o.name}}</option>{% endfor %}</select></label>{% endif %}

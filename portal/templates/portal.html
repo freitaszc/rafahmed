@@ -130,6 +130,7 @@ body{margin:0;background:#f2f6f7;color:#153452;font-family:Arial,Helvetica,sans-
 {% endif %}</section></div></main>
 {% endif %}
 {% else %}
+{% if session.practice %}<strong>Simulação ativa</strong> <a href="{{url_for('home')}}">Voltar aos perfis</a>{% endif %}
 {% if mode!="home" %}<header><img src="/static/images/logocompleta.svg" alt="RAFAHMED" width="140" height="140" style="display:block;margin:-25px 0">Portal institucional{% if g.user %}<a href="{{ request.script_root }}/recuperar">Redefinir senha</a><form action="{{ request.script_root }}/sair" method="post">{{token()}}<button>Sair</button></form>{% endif %}</header>{% endif %}
 <main><div class="notice">{% if config.PORTAL_LIVE %}Portal institucional · Acesso por convite. Não registre sintomas, diagnósticos ou documentos clínicos. Acompanhe seus pedidos pelo painel. Não há envio automático de e-mail.{% else %}Homologação privada. Use somente dados fictícios. Nenhum e-mail é enviado.{% endif %}</div>
 {% for m in get_flashed_messages() %}<p role="status">{{m}}</p>{% endfor %}
@@ -221,7 +222,18 @@ main>[role=status]{margin:0;padding:14px;background:#dbf3ec;text-align:center;fo
 {% if manage %}<a href="{{url_for('indicators')}}">{{ico('chart')}}Indicadores</a>{% endif %}
 </nav></aside>
 <div class="work"><div class="topline"><strong>{{roles[role]}}{% if role=='manager' %} · {{orgs[0].name}}{% endif %}</strong>
-<a href="{{url_for('recover')}}">Redefinir senha</a><span class="avatar">{{g.user.name[:1]|upper}}</span><form method="post" action="{{url_for('logout')}}">{{token()}}<button>Sair</button></form></div>
+{% if not session.practice %}<a href="{{url_for('recover')}}">Redefinir senha</a>{% endif %}<span class="avatar">{{g.user.name[:1]|upper}}</span><form method="post" action="{{url_for('logout')}}">{{token()}}<button>Sair</button></form></div>
+{% if admin or session.practice %}
+<div style="padding:14px 4%;background:{{'#fff1d6' if session.practice else '#e4f3f1'}};color:#193b52">
+<strong>{{'Simulação ativa · Use apenas dados fictícios. Os pedidos ficam neste teste.' if session.practice else 'Testar perfis'}}</strong>
+<form method="post" action="{{url_for('simulate')}}" style="display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 0">{{token()}}
+{% for key,label in [('member','Colaborador ou membro'),('manager','Gestor'),('staff','Profissional'),('admin','Administrador')] %}
+<button name="perfil" value="{{key}}" style="background:{{'#106666' if session.practice and key==role else '#fff'}};color:{{'#fff' if session.practice and key==role else '#143954'}};padding:10px 13px;border:1px solid #b5cdd3" aria-pressed="{{'true' if session.practice and key==role else 'false'}}">{{label}}</button>
+{% endfor %}
+{% if session.practice %}<button class="primary" name="perfil" value="encerrar">Encerrar teste e voltar</button>{% endif %}
+</form>
+<small>{{'Ao encerrar, os registros de teste serão descartados.' if session.practice else 'Explore o portal com dados de exemplo, sem alterar os registros reais.'}}</small></div>
+{% endif %}
 <div class="canvas">
 {% if not config.PORTAL_LIVE %}<p>Homologação privada. Use somente dados fictícios.</p>{% endif %}
 {% set waiting=tickets|selectattr('state','equalto','Recebido')|list %}
@@ -329,10 +341,10 @@ main>[role=status]{margin:0;padding:14px;background:#dbf3ec;text-align:center;fo
 {% for t in (scheduled if pick=='Agendado' else tickets) if not pick or t.state==pick %}<article><small class="pill {{'received' if t.state=='Recebido' else 'complete' if t.state=='Concluído'}}">RM{{t.id}} · {{t.state}}</small><br><b>{{t.service}}</b><p>{{t.institution}}{% if role in ['admin','staff'] %} · {{t.requester}}{% endif %}</p>
 {% if t.topic %}<p style="overflow-wrap:anywhere"><b>Tema</b> · {{t.topic}}{% if t.audience %}<br>Público estimado · {{t.audience}} pessoa{{'s' if t.audience!=1}}{% endif %}{% if t.requested_minutes %}<br>Tempo disponível · {{t.requested_minutes}} min{% endif %}</p>{% endif %}
 {% if t.day and t.state=='Recebido' %}<p><small>Preferência de data · {{t.day[8:]}}/{{t.day[5:7]}}/{{t.day[:4]}} · {{t.requested_time ~ " (Brasília)" if t.requested_time else t.period}}</small></p>{% endif %}
-{% if t.state=='Recebido' and admin and t.id in queued %}<small>Aviso por e-mail pendente</small>{% if mail_ready %}<form action="{{request.script_root}}/avisar" method="post">{{token()}}<input type="hidden" name="id" value="{{t.id}}"><button>Reenviar aviso à RAFAHMED</button></form>{% endif %}{% endif %}
-{% if role in ('member','manager') and t.state=='Recebido' and not mail_ready %}<p><a href="mailto:rafahmedbr@gmail.com?subject=RAFAHMED%20RM{{t.id}}&amp;body=Favor%20conferir%20o%20pedido%20RM{{t.id}}%20no%20portal.">Abrir e-mail para avisar a RAFAHMED</a></p>{% endif %}
+{% if t.state=='Recebido' and admin and t.id in queued and not session.practice %}<small>Aviso por e-mail pendente</small>{% if mail_ready %}<form action="{{request.script_root}}/avisar" method="post">{{token()}}<input type="hidden" name="id" value="{{t.id}}"><button>Reenviar aviso à RAFAHMED</button></form>{% endif %}{% endif %}
+{% if role in ('member','manager') and t.state=='Recebido' and not mail_ready and not session.practice %}<p><a href="mailto:rafahmedbr@gmail.com?subject=RAFAHMED%20RM{{t.id}}&amp;body=Favor%20conferir%20o%20pedido%20RM{{t.id}}%20no%20portal.">Abrir e-mail para avisar a RAFAHMED</a></p>{% endif %}
 {% if t.slot %}{{t.slot[8:10]}}/{{t.slot[5:7]}}/{{t.slot[:4]}} às {{t.slot[11:]}} · Brasília · {{t.duration}} min · {{t.professional}}{% for person in team.get(t.id,[]) %}, {{person}}{% endfor %}{% endif %}
-{% if role=='admin' and notices.get(t.id) %}<p><small>Confira o destinatário e confirme o envio no WhatsApp.</small></p>
+{% if role=='admin' and notices.get(t.id) and not session.practice %}<p><small>Confira o destinatário e confirme o envio no WhatsApp.</small></p>
 {% for name,last,url in notices[t.id] %}<p><a class="zap" href="{{url}}" target="_blank" rel="noopener noreferrer">Abrir WhatsApp de {{name}} · {{last}}</a></p>{% endfor %}{% endif %}
 {% if role=='admin' and t.state in ('Recebido','Agendado') %}
 {% if not staff %}<p>É necessário um profissional ativo para agendar. Confira os <a href="#convites">convites pendentes</a>.</p>{% endif %}

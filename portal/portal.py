@@ -162,6 +162,56 @@ def create_app(config=None):
     def slow_down(error):
         return 'Muitas tentativas. Aguarde 15 minutos.',429,{'Retry-After':'900'}
 
+    # Independent synthetic workspace. Recheck the real administrator on every request.
+    from pathlib import Path
+    practice_root=Path(app.instance_path)/'practice'
+    def practice_path():
+        return practice_root/(digest(str(session['uid'])+':'+session['practice'])+'.db')
+
+    def end_practice():
+        if session.get('practice'):
+            practice_path().unlink(missing_ok=True)
+        session.pop('practice',None)
+        session.pop('persona',None)
+        session.pop('_flashes',None)
+        session['csrf']=secrets.token_hex(24)
+
+    def start_practice():
+        practice_root.mkdir(mode=0o700,parents=True,exist_ok=True)
+        for old in practice_root.glob('*.db'):
+            try:
+                if old.stat().st_mtime < now()-1800:
+                    old.unlink(missing_ok=True)
+            except FileNotFoundError:
+                pass
+        session['practice']=secrets.token_hex(32)
+        trial=sqlite3.connect(practice_path())
+        try:
+            trial.executescript(SCHEMA+';'+AGENDA+';'+directory.DDL+';'+ambiente.DDL)
+            trial.execute("INSERT INTO org(name,kind) VALUES('Empresa de demonstração','Empresa')")
+            for role,label in ROLES.items():
+                trial.execute("INSERT INTO account(name,email,password,role,org) VALUES(?,?,?,?,?)",
+                    (label+' de teste',role+'@example.invalid','!',role,1 if role in ('manager','member') else None))
+            trial.commit()
+        finally:
+            trial.close()
+
+    @app.post('/simular')
+    def simulate():
+        if not g.user or g.user['role']!='admin':
+            abort(403)
+        target=required('perfil')
+        if target=='encerrar':
+            end_practice()
+        elif target in ROLES:
+            if not session.get('practice') or not practice_path().exists():
+                start_practice()
+            session['persona']=target
+            session['csrf']=secrets.token_hex(24)
+        else:
+            abort(400)
+        return redirect(url_for('home'))
+
     @app.before_request
     def prepare():
         if request.endpoint=='static':
@@ -182,6 +232,34 @@ def create_app(config=None):
                    session.get('uid'),session.get('version'))
         if request.endpoint not in ('login','activate','static','recover') and not g.user:
             return redirect(url_for('login'))
+
+        if session.get('practice'):
+            if not g.user or g.user['role']!='admin':
+                session.clear()
+                abort(403)
+            if request.endpoint=='simulate':
+                return
+            if request.endpoint=='logout':
+                end_practice()
+                return
+            if request.endpoint not in ('home','change','indicators','ambiente'):
+                return redirect(url_for('home'))
+            path=practice_path()
+            if not path.exists() or path.stat().st_mtime < now()-1800:
+                end_practice()
+                flash('Simulação encerrada. Você voltou ao painel real.')
+                return redirect(url_for('home'))
+            g.conn.close()
+            g.conn=sqlite3.connect(path.as_uri()+'?mode=rw',uri=True)
+            g.conn.row_factory=sqlite3.Row
+            g.conn.execute('PRAGMA foreign_keys=ON')
+            if request.method=='POST':
+                g.conn.execute('BEGIN IMMEDIATE')
+            g.user=one('SELECT id,name,role,org,version FROM account WHERE role=? AND active=1',session['persona'])
+            if not g.user:
+                session['persona']='admin'
+                return redirect(url_for('home'))
+            os.utime(path,None)
 
     @app.after_request
     def protect(response):
@@ -356,7 +434,7 @@ def create_app(config=None):
                 booked.setdefault(row['ticket'],[]).append(row['staff'])
         queued={r['ticket'] for r in db().execute("SELECT ticket FROM outbox WHERE sent IS NULL").fetchall()} if role=='admin' else set()
         return render_template('portal.html',pending=pending,booked=booked,program=program,programs=PROGRAMS,queued=queued,
-                               mail_ready=email_ready(),local_now=today.strftime('%Y-%m-%d %H:%M'),team=team,contacts=contacts,notices=notices,mode='home' ,links=links,roles=ROLES,orgs=orgs,people=people,staff=staff,tickets=tickets,
+                               mail_ready=not session.get('practice') and email_ready(),local_now=today.strftime('%Y-%m-%d %H:%M'),team=team,contacts=contacts,notices=notices,mode='home' ,links=links,roles=ROLES,orgs=orgs,people=people,staff=staff,tickets=tickets,
                                events=events,activities=ACTIVITIES,consultations=PERSONAL,services=GROUP[:-len(CONSULTATIONS)]+('Solicitar consultas',) if role=='manager' else PERSONAL,q=q)
 
     @app.get('/indicadores')
@@ -623,7 +701,7 @@ def create_app(config=None):
             abort(403)
         db().commit()
         if action in ('pedido','avisar'):
-            sent=notify_office(tid)
+            sent=False if session.get('practice') else notify_office(tid)
             if sent:
                 db().execute('UPDATE outbox SET sent=? WHERE ticket=? AND sent IS NULL',(datetime.now(timezone.utc).isoformat(),tid))
                 db().commit()

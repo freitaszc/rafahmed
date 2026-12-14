@@ -96,3 +96,30 @@ class Operation(unittest.TestCase):
                 post(manager,'pedido',service='Solicitar consultas',specialty=specialty)
                 self.assertIn('Consulta · '+specialty,admin.get('/portal/').text)
                 self.assertNotIn('Consulta · '+specialty,other.get('/portal/').text)
+
+            post(manager,'simular',403,perfil='admin')
+            post(staff,'simular',403,perfil='member')
+            post(admin,'simular',400,perfil='invalid')
+            original=admin.get('/portal/').text
+            self.assertIn('Testar perfis',original)
+            stale=re.search('name="csrf" value="([^"]+)"',original)[1]
+            post(admin,'simular',perfil='manager')
+            self.assertEqual(admin.post('/portal/pedido',data=dict(csrf=stale,service='DDS')).status_code,403)
+            self.assertNotIn('Igreja Teste',admin.get('/portal/').text)
+            with patch('portal.portal.notify_office') as send:
+                post(admin,'pedido',service='DDS',mode='custom',topic='Teste exclusivo')
+                post(admin,'simular',perfil='member')
+                self.assertNotIn('Teste exclusivo',admin.get('/portal/').text)
+                post(admin,'pedido',service='Clínica geral')
+                self.assertNotIn('mailto:',admin.get('/portal/').text)
+                send.assert_not_called()
+            post(admin,'simular',perfil='admin')
+            self.assertIn('Teste exclusivo',admin.get('/portal/').text)
+            post(admin,'agendar',staff=3,slot='2099-12-01T12:00',id=1)
+            post(admin,'simular',perfil='staff')
+            self.assertIn('Teste exclusivo',admin.get('/portal/').text)
+            post(admin,'simular',perfil='encerrar')
+            restored=admin.get('/portal/').text
+            self.assertIn('Igreja Teste',restored)
+            self.assertNotIn('Teste exclusivo',restored)
+            self.assertNotIn('Simulação ativa',restored)
