@@ -42,7 +42,8 @@ def notify_office(ticket):
         conn.close()
 
 PERSONAL = ('Clínica geral','Psicologia','Psiquiatria','Orientação')
-GROUP = ('Campanha','Treinamento','Palestra','Relatório institucional','Apoio à NR-1','Reunião de devolutiva')
+ACTIVITIES = ('DDS','Palestra','Treinamento')
+GROUP = ('Campanha','DDS','Treinamento','Palestra','Relatório institucional','Apoio à NR-1','Reunião de devolutiva')
 ROLES = {'admin':'Administração', 'manager':'Gestão institucional', 'staff':'Profissional', 'member':'Participante'}
 AGENDA = """CREATE TABLE IF NOT EXISTS booking(
  ticket INTEGER NOT NULL REFERENCES ticket,
@@ -61,7 +62,7 @@ CREATE TABLE IF NOT EXISTS org_program(org INTEGER PRIMARY KEY REFERENCES org(id
 CREATE TABLE IF NOT EXISTS invite(hash TEXT PRIMARY KEY,email TEXT,org INTEGER REFERENCES org,role TEXT,
  creator INTEGER REFERENCES account,version INTEGER,expires INTEGER);
 CREATE TABLE IF NOT EXISTS ticket(id INTEGER PRIMARY KEY,owner INTEGER REFERENCES account,org INTEGER REFERENCES org,
- kind TEXT,service TEXT,state TEXT DEFAULT 'Recebido',staff INTEGER REFERENCES account,slot TEXT,created TEXT DEFAULT CURRENT_TIMESTAMP);
+ kind TEXT,service TEXT,topic TEXT,audience INTEGER,requested_minutes INTEGER,requested_time TEXT,state TEXT DEFAULT 'Recebido',staff INTEGER REFERENCES account,slot TEXT,created TEXT DEFAULT CURRENT_TIMESTAMP);
 CREATE UNIQUE INDEX IF NOT EXISTS staff_time ON ticket(staff,slot) WHERE state='Agendado';
 CREATE UNIQUE INDEX IF NOT EXISTS person_time ON ticket(owner,slot) WHERE state='Agendado' AND kind='individual';
 CREATE TABLE IF NOT EXISTS history(id INTEGER PRIMARY KEY,actor INTEGER,event TEXT,org INTEGER,target INTEGER,created TEXT DEFAULT CURRENT_TIMESTAMP);
@@ -355,7 +356,7 @@ def create_app(config=None):
         queued={r['ticket'] for r in db().execute("SELECT ticket FROM outbox WHERE sent IS NULL").fetchall()} if role=='admin' else set()
         return render_template('portal.html',pending=pending,booked=booked,program=program,programs=PROGRAMS,queued=queued,
                                mail_ready=email_ready(),local_now=today.strftime('%Y-%m-%d %H:%M'),team=team,contacts=contacts,notices=notices,mode='home' ,links=links,roles=ROLES,orgs=orgs,people=people,staff=staff,tickets=tickets,
-                               events=events,services=GROUP if role=='manager' else PERSONAL,q=q)
+                               events=events,activities=ACTIVITIES,services=GROUP if role=='manager' else PERSONAL,q=q)
 
     @app.get('/indicadores')
     def indicators():
@@ -504,6 +505,28 @@ def create_app(config=None):
             tid=db().execute('INSERT INTO ticket(owner,org,kind,service) VALUES(?,?,?,?) RETURNING id',
                 (u['id'],u['org'],'institution' if role=='manager' else 'individual',service)).fetchone()[0]
             day=request.form.get('day','')
+            if role=='manager' and service not in ACTIVITIES:
+                day=''
+            if role=='manager' and service in ACTIVITIES:
+                def optional_int(key,low,high):
+                    value=request.form.get(key,'')
+                    if not value:
+                        return None
+                    if not re.fullmatch('[0-9]{1,7}',value) or not low<=int(value)<=high:
+                        abort(400)
+                    return int(value)
+                audience=optional_int('audience',1,9999999)
+                minutes=optional_int('requested_minutes',5,480)
+                clock=request.form.get('requested_time','')
+                if clock and (not day or not re.fullmatch(r'(?:[01][0-9]|2[0-3]):[0-5][0-9]',clock)):
+                    abort(400)
+                topic=' '.join(request.form.get('topic','').split()) if request.form.get('mode')=='custom' else 'Tema livre'
+                if not topic or len(topic)>150:
+                    abort(400)
+                if clock and day+'T'+clock<=datetime.now(ZoneInfo('America/Sao_Paulo')).strftime('%Y-%m-%dT%H:%M'):
+                    abort(400)
+                db().execute('UPDATE ticket SET topic=?,audience=?,requested_minutes=?,requested_time=? WHERE id=?',
+                             (topic,audience,minutes,clock or None,tid))
             if day:
                 try:
                     day=datetime.strptime(day,'%Y-%m-%d').date()

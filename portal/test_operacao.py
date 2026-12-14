@@ -67,7 +67,7 @@ class Operation(unittest.TestCase):
             self.assertNotIn('new@example.org',manager.get('/portal/').text)
             post(manager,'pedido',service='Campanha')
             post(manager,'pedido',day='2099-01-02',period='Manhã',service='Relatório institucional')
-            self.assertIn('02/01/2099 · Manhã',admin.get('/portal/').text)
+            self.assertNotIn('02/01/2099 · Manhã',admin.get('/portal/').text)
             self.assertNotIn('02/01/2099',other.get('/portal/').text)
             self.assertNotIn('02/01/2099',staff.get('/portal/').text)
             with patch('portal.portal.notify_office',return_value=True):
@@ -76,3 +76,17 @@ class Operation(unittest.TestCase):
             post(admin,'concluir',400,id=2)
             post(admin,'concluir',id=2,delivered='yes')
             self.assertIn('RM2 · Concluído',manager.get('/portal/').text)
+
+            post(manager,'pedido',service='DDS',day='2099-05-10',requested_time='08:15',mode='custom',topic='Escuta ativa',audience='42',requested_minutes='15')
+            for c in (admin,manager):
+                view=c.get('/portal/').text
+                for label in ('Escuta ativa','08:15 (Brasília)','42 pessoas','15 min'):
+                    self.assertIn(label,view)
+            self.assertNotIn('Escuta ativa',other.get('/portal/').text)
+            post(manager,'pedido',service='Treinamento',mode='free',topic='Ignorar')
+            self.assertIn('Tema livre',admin.get('/portal/').text)
+            post(manager,'pedido',service='Relatório institucional',mode='custom',topic='Ignorar',day='2099-09-09')
+            self.assertNotIn('Ignorar',admin.get('/portal/').text)
+            self.assertNotIn('09/09/2099',admin.get('/portal/').text)
+            for bad in [dict(audience='0'),dict(requested_minutes='481'),dict(requested_time='09:00'),dict(mode='custom',topic=' ')]:
+                post(manager,'pedido',400,service='DDS',**bad)

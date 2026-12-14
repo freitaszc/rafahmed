@@ -1,0 +1,20 @@
+(() => {
+  const fields = document.getElementById('activityFields');
+  const form = fields.form;
+  const {service, mode, topic, day, requested_time} = form.elements;
+  function sync() {
+    const active = service.selectedOptions[0].hasAttribute('data-activity');
+    fields.disabled = fields.hidden = !active;
+    fields.style.display = active ? 'block' : 'none';
+    const custom = active && mode.value === 'custom';
+    topic.parentElement.style.display = custom ? 'block' : 'none';
+    topic.parentElement.hidden = topic.disabled = !custom;
+    topic.required = custom;
+    topic.setCustomValidity(custom && !topic.value.trim() ? 'Informe o tema desejado.' : '');
+    day.required = active && !!requested_time.value;
+  }
+  form.addEventListener('input', sync);
+  form.addEventListener('change', sync);
+  window.addEventListener('pageshow', sync);
+  sync();
+})();
