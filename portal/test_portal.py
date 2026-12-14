@@ -98,6 +98,16 @@ class Flow(unittest.TestCase):
             post(a,'pedido',service='Treinamento')
             post(admin,'agendar',409,id=7,staff=[5,6],slot='2099-10-04T09:30')
             post(admin,'agendar',id=7,staff=[5,6],slot='2099-10-04T10:00',duration=120)
+            post(a,'equipe',403,name='Negado')
+            post(admin,'equipe',400,name='Inválido',staff=1)
+            for n in (5,6):
+                post(admin,'equipe',name='Teste '+str(n),phone='3190000000'+str(n),staff=n)
+            page=view(admin)
+            for n in (5,6):
+                self.assertIn('https://wa.me/553190000000'+str(n),page)
+            self.assertIn('Treinamento%20em%2004',page)
+            self.assertNotIn('wa.me',view(a))
+            self.assertNotIn('wa.me',view(doctor))
             for client in [a,doctor,other]:
                 self.assertIn('RM7',view(client))
                 self.assertIn('120 min',view(client))
