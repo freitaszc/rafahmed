@@ -489,11 +489,29 @@ def create_app(config=None):
             recipients=db().execute("SELECT id,name,email FROM account WHERE org=? AND role='member' AND active=1 ORDER BY name,email",(u['org'],)).fetchall()
         if role=='member':
             referral=one("SELECT ref FROM referral WHERE member=? AND org=? AND created>?",u['id'],u['org'],now()-30*86400)
+        inbox=[]
+        if not session.get('practice'):
+            rows=db().execute('''SELECT category,ticket,visible_at,event_key FROM alerts
+                WHERE ((audience=? AND category NOT IN ('office','renew','probe'))
+                OR (? AND category IN ('office','renew'))) AND seen=0
+                AND status!='obsolete' AND visible_at<=? AND visible_at>?
+                AND (category!='reminder' OR expires>?)
+                ORDER BY visible_at DESC LIMIT 25''',(u['id'],role=='admin',now(),now()-7*86400,now())).fetchall()
+            for item in rows:
+                cat=item['category']
+                if cat=='referral' and (not referral or not item['event_key'].endswith(':'+referral['ref'])):
+                    continue
+                if cat=='office' and item['ticket'] not in {t['id'] for t in tickets if t['state']=='Recebido'}:
+                    continue
+                text='Novo pedido disponível para análise.' if cat=='office' else alerts.TEXT.get(cat)
+                if text:
+                    inbox.append((text,datetime.fromtimestamp(item['visible_at'],ZoneInfo('America/Sao_Paulo')).strftime('%d/%m às %H:%M'),
+                                  'contratos' if cat=='renew' else 'inicio' if cat=='referral' else 'agenda'))
         delivery={}
         if role=='admin' and not session.get('practice'):
             delivery={r['status']:r['n'] for r in db().execute('SELECT status,count(*) n FROM alerts WHERE expires>? GROUP BY status',(now()-86400*7,)).fetchall()}
         cards=contract_cards(orgs,tickets,today.date()) if role in ('admin','manager') else []
-        return render_template('portal.html',delivery=delivery,contracts=cards,limit_labels=LIMITS,recipients=recipients,referral=referral,refer_service=REFER_SERVICE,pending=pending,booked=booked,program=program,programs=PROGRAMS,queued=queued,
+        return render_template('portal.html',inbox=inbox,delivery=delivery,contracts=cards,limit_labels=LIMITS,recipients=recipients,referral=referral,refer_service=REFER_SERVICE,pending=pending,booked=booked,program=program,programs=PROGRAMS,queued=queued,
                                mail_ready=not session.get('practice') and email_ready(),local_now=today.strftime('%Y-%m-%d %H:%M'),team=team,contacts=contacts,notices=notices,mode='home' ,links=links,roles=ROLES,orgs=orgs,people=people,staff=staff,tickets=tickets,
                                events=events,activities=ACTIVITIES,consultations=PERSONAL,services=GROUP[:-len(CONSULTATIONS)]+('Solicitar consultas',REFER_SERVICE) if role=='manager' else PERSONAL,q=q)
 
@@ -550,6 +568,10 @@ def create_app(config=None):
     def change(action):
         u=g.user
         role=u['role']
+        if action=='ler-avisos' and not session.get('practice'):
+            db().execute('''UPDATE alerts SET seen=1 WHERE audience=? AND visible_at<=? AND seen=0''',(u['id'],now()))
+            db().commit()
+            return redirect(url_for('home'))
         if action=='contrato' and role=='admin':
             org=request.form.get('org',type=int)
             revision=request.form.get('revision',type=int)
@@ -736,8 +758,7 @@ def create_app(config=None):
             db().execute('INSERT INTO outbox(ticket) VALUES(?)',(tid,))
             if not session.get('practice'):
                 alerts.add(db(),f'receipt:{tid}','receipt',u['id'],tid)
-                if pg and app.config.get('PORTAL_LIVE') and not app.testing:
-                    alerts.add(db(),f'office:{tid}','office',ticket=tid)
+                alerts.add(db(),f'office:{tid}','office',ticket=tid)
         elif action=='avisar' and role=='admin':
             tid=request.form.get('id',type=int)
             if not one("SELECT ticket FROM outbox JOIN ticket ON ticket.id=outbox.ticket WHERE ticket.id=? AND sent IS NULL AND state='Recebido'",tid):

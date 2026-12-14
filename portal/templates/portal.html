@@ -250,6 +250,9 @@ main>[role=status]{margin:0;padding:14px;background:#dbf3ec;text-align:center;fo
 <small>O convite vale por 30 dias. A equipe confirmará a disponibilidade após o pedido.</small></section>
 {% endif %}
 <div class="overview">
+{% if inbox %}<section><div class="blockhead"><h2>Avisos recentes</h2><small>Últimos 7 dias</small></div>
+{% for msg,stamp,anchor in inbox %}<article class="row"><div><small>{{stamp}} · Brasília</small><b>{{msg}}</b></div>{% if anchor!='inicio' %}<a href="{{url_for('home')}}#{{anchor}}">{{'Ver contratos' if anchor=='contratos' else 'Ver agenda' if role=='staff' else 'Ver solicitações'}}</a>{% endif %}</article>{% endfor %}
+{% if not admin %}<form method="post" action="{{request.script_root}}/ler-avisos">{{token()}}<button>Marcar todos como lidos</button></form>{% endif %}</section>{% endif %}
 <section class="hero">
 <svg class="art" viewBox="0 0 480 360" preserveAspectRatio="none" aria-hidden="true">
 <defs><linearGradient id="sun" x2="0" y2="1"><stop stop-color="#ffc27e"/><stop offset="1" stop-color="#ffe8ab"/></linearGradient>
@@ -282,6 +285,7 @@ main>[role=status]{margin:0;padding:14px;background:#dbf3ec;text-align:center;fo
 {% for c in contracts if not admin or c.status=='Renovar em breve' %}<p><b>{{c.org.name}}</b> · {{c.status}}{% if c.start %} · {{c.start.strftime('%d/%m/%Y')}} até {{c.end.strftime('%d/%m/%Y')}}{% endif %}{% if c.status=='Renovar em breve' %} · Faltam {{c.remaining}} dia{{'s' if c.remaining!=1}}{% endif %}</p>{% endfor %}
 </section>{% endif %}
 {% if admin and not session.practice %}<section><h2>Avisos por e-mail</h2>
+{% if not mail_ready %}<p><strong>Envio externo indisponível.</strong> Consulte os avisos no portal e confirme a agenda diretamente com os envolvidos.</p>{% endif %}
 <p>Na fila ou programados · {{delivery.get('pending',0)}} &nbsp; Aceitos pelo provedor · {{delivery.get('accepted',0)}} &nbsp; Falhas ou expirados · {{delivery.get('failed',0)+delivery.get('expired',0)}}</p>
 <small>A aceitação pelo provedor não confirma a entrega. Confira a agenda e os pedidos diretamente no portal.</small></section>{% endif %}
 <div class="bottomgrid"><section><div class="blockhead"><h2>Agenda</h2><a href="{{url_for('home',estado='Agendado')}}#agenda">Ver agenda</a></div>

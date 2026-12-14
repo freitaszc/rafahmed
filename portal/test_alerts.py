@@ -81,3 +81,39 @@ class NotificationTests(unittest.TestCase):
             post('/sair')
             c.set_cookie('rafah_portal',old)
             self.assertEqual(c.get('/').status_code,302)
+
+    @patch.dict(os.environ,{'RAFAH_RESEND_KEY':'fake','RAFAH_MAIL_FROM':'office@example.org'})
+    @patch('portal.alerts.http.client.HTTPSConnection')
+    def test_api(self,client):
+        server=client.return_value
+        server.getresponse.return_value.status=200
+        server.getresponse.return_value.read.return_value=b'{"id":"ok"}'
+        self.assertEqual(alerts.send('test@example.org','test','ok','testkey'),'accepted')
+        self.assertEqual(alerts.send('a@example.org,b@example.org','test','ok','testkey'),'address')
+        server.request.assert_called_once()
+        self.assertNotIn('testkey',str(server.request.call_args))
+
+    def test_personal_inbox(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path=folder+'/test.sqlite'
+            app=create_app(dict(TESTING=True,SECRET_KEY=secrets.token_hex(32),DATABASE=path))
+            app.test_cli_runner().invoke(args=['init-portal','example@example.org','--password',secrets.token_hex(16)])
+            with sqlite3.connect(path) as conn:
+                conn.execute("INSERT INTO org(name,kind) VALUES('Demo','Empresa')")
+                for i in [2,3]:
+                    conn.execute("INSERT INTO account(name,email,password,role,org) VALUES('Teste',?,'!','member',1)",(str(i)+'@example.org',))
+                alerts.add(conn,'one','receipt',2)
+                alerts.add(conn,'two','schedule',3)
+                alerts.add(conn,'later','reminder',2,due=int(time.time())+7200)
+            c=app.test_client()
+            with c.session_transaction() as s:
+                s.update(uid=2,version=1,sid='example',csrf='csrf')
+            html=c.get('/').text
+            self.assertIn(alerts.TEXT['receipt'],html)
+            self.assertNotIn(alerts.TEXT['schedule'],html)
+            self.assertNotIn(alerts.TEXT['reminder'],html)
+            self.assertEqual(c.post('/ler-avisos',data={'csrf':'csrf'}).status_code,302)
+            self.assertNotIn(alerts.TEXT['receipt'],c.get('/').text)
+            with c.session_transaction() as s:
+                s.update(uid=3)
+            self.assertIn(alerts.TEXT['schedule'],c.get('/').text)

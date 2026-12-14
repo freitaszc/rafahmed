@@ -1,4 +1,5 @@
 """Transactional portal alerts. No clinical information in outbound messages."""
+import http.client, json, hashlib
 import os, re, smtplib, ssl, time, logging
 from email.message import EmailMessage
 from email.utils import parseaddr
@@ -8,7 +9,7 @@ from zoneinfo import ZoneInfo
 DDL="""CREATE TABLE IF NOT EXISTS alerts(
  event_key TEXT PRIMARY KEY, audience INTEGER REFERENCES account(id), category TEXT NOT NULL,
  ticket INTEGER REFERENCES ticket(id), due BIGINT NOT NULL, expires BIGINT NOT NULL,
- tries INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'pending', detail TEXT);
+ tries INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'pending', detail TEXT,visible_at BIGINT,seen INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS alerts_due ON alerts(status,due);"""
 OFFICE='rafahmedbr@gmail.com'
 TEXT={
@@ -22,7 +23,12 @@ TEXT={
  'complete':'Um pedido foi concluído. Consulte o portal.',
  'renew':'Há um contrato próximo da renovação. Consulte a área de contratos.'
 }
+def api_ready():
+    return bool(os.getenv('RAFAH_RESEND_KEY') and os.getenv('RAFAH_MAIL_FROM'))
+
 def ready():
+    if os.getenv('RENDER') and os.getenv('RAFAH_ENABLE_SMTP')!='1':
+        return False
     return all(os.getenv(k,'').strip() for k in ('SMTP_SERVER','SMTP_USERNAME','SMTP_PASSWORD'))
 
 def smtp(to,subject,message):
@@ -62,17 +68,36 @@ def smtp(to,subject,message):
     except (ValueError,OSError,KeyError):
         return 'connection'
 
+def send(to,title,body,key):
+    if not api_ready():
+        return smtp(to,title,body)
+    if not re.fullmatch(r"[^\s,;<>@:\[\]\\\x00-\x1f]+@[^\s,;<>@:\[\]\\\x00-\x1f]+\.[a-zA-Z]{2,}",to):
+        return 'address'
+    client=http.client.HTTPSConnection('api.resend.com',timeout=6)
+    try:
+        data=json.dumps(dict(to=[to],subject=title,text=body,**{'from':os.environ['RAFAH_MAIL_FROM']}))
+        client.request('POST','/emails',data,{'Authorization':'Bearer '+os.environ['RAFAH_RESEND_KEY'],
+            'Content-Type':'application/json','Idempotency-Key':'rm-'+hashlib.sha256(key.encode()).hexdigest()})
+        response=client.getresponse()
+        if 200<=response.status<300 and json.loads(response.read(8192)).get('id'):
+            return 'accepted'
+        return 'provider'
+    except (OSError,ValueError,KeyError,AttributeError,http.client.HTTPException):
+        return 'connection'
+    finally:
+        client.close()
+
 def add(conn,key,category,uid=None,ticket=None,due=None,expires=None):
     ts=int(time.time())
-    conn.execute("""INSERT INTO alerts(event_key,category,audience,ticket,due,expires)
-        VALUES(?,?,?,?,?,?) ON CONFLICT(event_key) DO NOTHING""",
-        (key,category,uid,ticket,due or ts,expires or ts+86400))
+    conn.execute("""INSERT INTO alerts(event_key,category,audience,ticket,due,expires,visible_at)
+        VALUES(?,?,?,?,?,?,?) ON CONFLICT(event_key) DO NOTHING""",
+        (key,category,uid,ticket,due or ts,expires or ts+86400,due or ts))
 
 def changed(conn,tid,action,former=()):
     t=conn.execute('SELECT owner,slot FROM ticket WHERE id=?',(tid,)).fetchone()
     current={r['staff'] for r in conn.execute('SELECT staff FROM booking WHERE ticket=?',(tid,)).fetchall()}
     key=str(tid)+'-'+os.urandom(10).hex()
-    conn.execute("UPDATE alerts SET status='obsolete' WHERE ticket=? AND status='pending' AND category IN ('schedule','reminder','removed','office')",(tid,))
+    conn.execute("UPDATE alerts SET status='obsolete' WHERE ticket=? AND category IN ('schedule','reminder','removed','office')",(tid,))
     if action=='concluir':
         add(conn,key,'complete',t['owner'],tid)
         return
@@ -107,7 +132,7 @@ def deliver(conn,row,office):
         to=user['email']
     title='RAFAHMED | Teste técnico do portal' if category=='probe' else 'RAFAHMED | Atualização no portal'
     conn.commit()
-    return smtp(to,title,TEXT[category]+'\n\nhttps://www.rafahmed.com.br/portal/')
+    return send(to,title,TEXT[category]+'\n\nhttps://www.rafahmed.com.br/portal/',row['event_key'])
 
 def drain(conn,office):
     ts=int(time.time())
@@ -144,7 +169,11 @@ def run(connect,office):
                         add(conn,f"renew:{row['id']}:{row['contract_end']}",'renew')
                     conn.commit()
                     last_day=today
-                drain(conn,office)
+                if api_ready() or ready():
+                    drain(conn,office)
+                else:
+                    conn.execute("DELETE FROM alerts WHERE expires<?",(int(time.time())-30*86400,))
+                    conn.commit()
             finally:
                 conn.close()
         except Exception as exc:
