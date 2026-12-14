@@ -4,7 +4,15 @@ from psycopg2.extras import DictCursor
 
 class Store:
     def __init__(self,url):
-        self.conn=psycopg2.connect(url,connect_timeout=5,options='-c search_path=rafah_portal -c statement_timeout=10000')
+        self.conn=psycopg2.connect(url,connect_timeout=5)
+        try:
+            with self.conn.cursor() as cur:
+                cur.execute("SET search_path TO rafah_portal")
+                cur.execute("SET statement_timeout TO 10000")
+            self.conn.commit()
+        except Exception:
+            self.conn.close()
+            raise
     def __enter__(self):
         return self
     def __exit__(self,kind,value,tb):
