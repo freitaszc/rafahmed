@@ -12,9 +12,9 @@ from flask import Flask, request, g, session, abort, redirect, render_template, 
 from werkzeug.security import generate_password_hash, check_password_hash
 
 if __package__:
-    from . import directory
+    from . import directory, ambiente
 else:
-    import directory
+    import directory, ambiente
 
 PERSONAL = ('Clínica geral','Psicologia','Psiquiatria','Orientação')
 GROUP = ('Campanha','Treinamento','Palestra','Relatório institucional','Apoio à NR-1')
@@ -91,6 +91,7 @@ def create_app(config=None):
         return c
 
     directory.register(app,connect)
+    ambiente.register(app)
 
     @app.cli.command('init-portal')
     @click.argument('email')
@@ -99,7 +100,7 @@ def create_app(config=None):
         if len(password)<12:
             raise click.ClickException('Use 12 caracteres ou mais.')
         with connect() as c:
-            c.executescript(SCHEMA+';'+AGENDA+';'+directory.DDL+';')
+            c.executescript(SCHEMA+';'+AGENDA+';'+directory.DDL+';'+ambiente.DDL)
             c.execute('BEGIN IMMEDIATE')
             if c.execute("SELECT 1 FROM account WHERE role='admin'").fetchone():
                 raise click.ClickException('Administrador já cadastrado.')
