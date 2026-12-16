@@ -351,8 +351,63 @@ main>[role=status]{margin:0;padding:14px;background:#dbf3ec;text-align:center;fo
 {% set states=['Recebido','Agendado','Concluído','Cancelado'] %}
 {% set pick=request.args.get('estado') if request.args.get('estado') in states else '' %}
 <small>Horário de Brasília.{% if role=='staff' %} Somente atividades atribuídas a você.{% endif %}</small>
+<style>
+#rmcal{margin:18px 0;padding:clamp(8px,2vw,22px);border:1px solid #d7e4eb;border-radius:16px;background:#f6fafb}
+#rmcal .calbar{display:flex;gap:7px;align-items:center;flex-wrap:wrap;margin-bottom:16px}
+#rmcal strong{margin-right:auto;font-size:18px;color:#123659}
+#rmcal button{padding:7px 10px;margin:0;width:auto;color:#124a53;background:white;border:1px solid #d4e3e5;min-height:38px}
+#rmcal .days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;text-align:center}
+#rmcal .days span{font-size:12px;color:#536879;padding-bottom:6px}
+#rmcal .days button{padding:4px 0 10px;position:relative;min-height:44px;font-size:14px}
+#rmcal button[aria-current]{border:2px solid #15787a}
+#rmcal button.busy{background:#d4efec}
+#rmcal button.busy:after{content:'';position:absolute;bottom:4px;left:calc(50% - 3px);width:6px;height:6px;background:currentColor;border-radius:50%}
+#rmcal button:hover,#rmcal button[aria-pressed=true]{background:#105d63;color:white}
+#rmcal button:focus-visible{outline:3px solid #c47622}
+#rmcal .daylist{border-top:1px solid #d4e3e5;padding-top:12px;margin-top:12px}
+#rmcal .daylist a{display:block;padding:9px 0;color:#105d63;text-decoration:underline}
+@media(max-width:580px){ #rmcal strong{width:100%}#rmcal .days{gap:2px}}
+</style>
+<div id="rmcal" hidden data-now="{{local_now[:10]}}" data-base="{{url_for('home',estado='Agendado') if pick and pick!='Agendado' else ''}}">
+<div class="calbar"><strong aria-live="polite"></strong><button type="button">Anterior</button><button type="button">Hoje</button><button type="button">Próximo</button></div>
+<div class="days"></div>
+<small>Os dias com ponto têm compromissos agendados.</small>
+<div class="daylist" aria-live="polite"></div>
+{% for event in scheduled if event.slot %}<span hidden data-day="{{event.slot[:10]}}" data-id="{{event.id}}">{{event.slot[11:16]}} · RM{{event.id}} · {{event.service}}</span>{% endfor %}
+</div>
+<script>
+(()=>{
+const root=document.getElementById('rmcal'),today=root.dataset.now,grid=root.querySelector('.days'),list=root.querySelector('.daylist'),events=[...root.querySelectorAll('[data-day]')];
+const pad=n=>String(n).padStart(2,'0'),format=new Intl.DateTimeFormat('pt-BR',{month:'long',year:'numeric'});
+let selected=today;
+function draw(focus=false){
+const [y,m,d]=selected.split('-').map(Number),first=new Date(y,m-1,1),title=format.format(first);
+root.querySelector('strong').textContent=title[0].toUpperCase()+title.slice(1);
+grid.replaceChildren();
+for(const label of ['Dom','Seg','Ter','Qua','Qui','Sex','Sáb']){const el=document.createElement('span');el.textContent=label;grid.append(el)}
+for(let i=1;i<=new Date(y,m,0).getDate();i++){
+const key=y+'-'+pad(m)+'-'+pad(i),b=document.createElement('button'),count=events.filter(e=>e.dataset.day===key).length;
+b.type='button';b.textContent=i;
+if(i===1)b.style.gridColumnStart=first.getDay()+1;
+if(count)b.className='busy';
+if(key===today)b.setAttribute('aria-current','date');
+b.setAttribute('aria-label',i+' de '+title+' · '+count+' agendamento(s)');
+b.setAttribute('aria-pressed',String(i===d));b.onclick=()=>{selected=key;draw(true)};grid.append(b);
+if(focus&&i===d)b.focus({preventScroll:true});
+}
+const matches=events.filter(e=>e.dataset.day===selected);
+list.textContent=pad(d)+'/'+pad(m)+(matches.length?' · Compromissos':' · Nenhum compromisso agendado.');
+for(const e of matches){const a=document.createElement('a');a.href=root.dataset.base+'#rm-ticket-'+e.dataset.id;a.textContent=e.textContent;list.append(a)}
+}
+root.querySelectorAll('.calbar button').forEach((btn,index)=>btn.onclick=()=>{
+const [y,m]=selected.split('-').map(Number),next=new Date(y,m-1+index-1,1);
+selected=index===1?today:next.getFullYear()+'-'+pad(next.getMonth()+1)+'-01';draw();
+});
+draw();root.hidden=false;
+})();
+</script>
 <nav class="tabs" aria-label="Filtrar solicitações">{% for state in ['']+states %}<a class="{{'chosen' if state==pick}}" href="{{url_for('home',estado=state)}}#agenda">{{state or 'Todos'}}</a>{% endfor %}</nav>
-{% for t in (scheduled if pick=='Agendado' else tickets) if not pick or t.state==pick %}<article><small class="pill {{'received' if t.state=='Recebido' else 'complete' if t.state=='Concluído'}}">RM{{t.id}} · {{t.state}}</small><br><b>{{t.service}}</b><p>{{t.institution}}{% if role in ['admin','staff'] %} · {{t.requester}}{% endif %}</p>
+{% for t in (scheduled if pick=='Agendado' else tickets) if not pick or t.state==pick %}<article id="rm-ticket-{{t.id}}" style="scroll-margin-top:24px"><small class="pill {{'received' if t.state=='Recebido' else 'complete' if t.state=='Concluído'}}">RM{{t.id}} · {{t.state}}</small><br><b>{{t.service}}</b><p>{{t.institution}}{% if role in ['admin','staff'] %} · {{t.requester}}{% endif %}</p>
 {% if t.topic %}<p style="overflow-wrap:anywhere"><b>Tema</b> · {{t.topic}}{% if t.audience %}<br>Público estimado · {{t.audience}} pessoa{{'s' if t.audience!=1}}{% endif %}{% if t.requested_minutes %}<br>Tempo disponível · {{t.requested_minutes}} min{% endif %}</p>{% endif %}
 {% if t.day and t.state=='Recebido' %}<p><small>Preferência de data · {{t.day[8:]}}/{{t.day[5:7]}}/{{t.day[:4]}} · {{t.requested_time ~ " (Brasília)" if t.requested_time else t.period}}</small></p>{% endif %}
 {% if t.state=='Recebido' and admin and t.id in queued and not session.practice %}<small>Aviso por e-mail pendente</small>{% if mail_ready %}<form action="{{request.script_root}}/avisar" method="post">{{token()}}<input type="hidden" name="id" value="{{t.id}}"><button>Reenviar aviso à RAFAHMED</button></form>{% endif %}{% endif %}
