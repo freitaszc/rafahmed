@@ -193,7 +193,7 @@ main>[role=status]{margin:0;padding:14px;background:#dbf3ec;text-align:center;fo
 {% for key,label,icon in menu %}<a href="{{url_for('home') if key=='agenda' and request.args.get('estado') else ''}}#{{key}}" {% if key=='inicio' %}class="active"{% endif %}>{{ico(icon)}}{{label}}</a>{% endfor %}
 {% if manage or member %}<a href="{{url_for('ambiente')}}">{{ico('inbox')}}{{'Pesquisas' if member else 'Ambiente de trabalho'}}</a>{% endif %}
 {% if manage %}<a href="{{url_for('indicators')}}">{{ico('chart')}}Indicadores</a>{% endif %}
-{% if role in ('admin','staff') and not session.practice %}<a href="{{request.script_root}}/email/">{{ico('zoho')}}Meu e-mail</a>{% endif %}
+{% if role in ('admin','staff') and not session.practice %}<a href="{{request.script_root}}/email/">{{ico('zoho')}}Meu e-mail</a>{% if session.get("zmail") %}<script defer src="{{request.script_root}}/static/mail_notice.js" data-mail="{{request.script_root}}/email/"></script>{% endif %}{% endif %}
 </nav></aside>
 <div class="work"><div class="topline"><strong>{{roles[role]}}{% if role=='manager' %} · {{orgs[0].name}}{% endif %}</strong>
 {% if not session.practice %}<a href="{{url_for('recover')}}">Redefinir senha</a>{% endif %}<span class="avatar">{{g.user.name[:1]|upper}}</span><form method="post" action="{{url_for('logout')}}">{{token()}}<button>Sair</button></form></div>

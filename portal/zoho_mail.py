@@ -92,6 +92,9 @@ def install(app):
     @app.route('/email/',methods=['GET','POST'])
     def mailbox():
         if session.get('practice') or g.user['role'] not in ('staff','admin'): abort(403)
+        notice=request.method=='GET' and request.args.get('notice')=='1' and request.path.endswith('/email/')
+        if notice and not session.get('zmail'):
+            return '',204
         client=os.getenv('ZOHO_CLIENT_ID','').strip()
         secret=os.getenv('ZOHO_CLIENT_SECRET','').strip()
         user=str(g.user['id'])
@@ -159,7 +162,7 @@ def install(app):
                 stage='vínculo da caixa'
                 session['zmail']=cipher.encrypt(json.dumps([token,number(match[0]['accountId'])]).encode()).decode()
                 return home()
-            if request.method=='GET' and 'zerror' in session:
+            if not notice and request.method=='GET' and 'zerror' in session:
                 return page(error=session.pop('zerror'))
             if not session.get('zmail'): return page()
             token,aid=json.loads(cipher.decrypt(session['zmail'].encode(),ttl=3300))
@@ -184,6 +187,16 @@ def install(app):
             if box not in ('inbox','unread','sent','write'): abort(400)
             if box=='write': return page(connected=True,box=box)
             stage='consulta das pastas'
+            if notice:
+                db_conn=getattr(g,'conn',None)
+                if db_conn is not None:
+                    db_conn.close()
+                    del g.conn
+                folders=read('/folders')
+                inbox=next(f for f in folders if str(f.get('folderType','')).lower()=='inbox' or str(f.get('folderName','')).lower()=='inbox')
+                latest=read('/messages/view',folderId=number(inbox['folderId']),start=1,limit=1) or []
+                stamp=int(latest[0]['receivedTime']) if latest else 0
+                return {'latest':stamp,'scope':hashlib.sha256(key).hexdigest()[:24]},200,{'Cache-Control':'no-store'}
             folders=read('/folders')
             kind='sent' if box=='sent' else 'inbox'
             folder=next(f for f in folders if str(f.get('folderType','')).lower()==kind or str(f.get('folderName','')).lower()==kind)
@@ -215,9 +228,11 @@ def install(app):
                 return page(connected=True,box=box,msg=msg,body=body,files=files,start=start)
             return page(connected=True,box=box,items=items,start=start)
         except InvalidToken:
+            if notice: return '',204
             session.pop('zmail',None)
             return home()
         except (requests.RequestException,ValueError,KeyError,TypeError,StopIteration,AttributeError):
+            if notice: return '',503
             app.logger.warning('Zoho Mail: %s (%s)',stage,reason)
             if request.path.endswith('/retorno'):
                 session['zerror']=f'Falha na conexão com o Zoho durante a etapa de {stage} ({reason}).'
