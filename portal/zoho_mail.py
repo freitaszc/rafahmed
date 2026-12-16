@@ -27,8 +27,8 @@ def install(app):
     @app.route('/email/',methods=['GET','POST'])
     def mailbox():
         if session.get('practice') or g.user['role'] not in ('staff','admin'): abort(403)
-        client=os.getenv('ZOHO_CLIENT_ID')
-        secret=os.getenv('ZOHO_CLIENT_SECRET')
+        client=os.getenv('ZOHO_CLIENT_ID','').strip()
+        secret=os.getenv('ZOHO_CLIENT_SECRET','').strip()
         user=str(g.user['id'])
         address=os.getenv('ZOHO_MAIL_USER_'+user,'').strip().lower()
         def page(**kw):
@@ -42,17 +42,36 @@ def install(app):
         action=request.form.get('action') if request.method=='POST' else ''
         def home():
             return redirect(request.script_root+'/email/',303)
+        stage='sessão'
+        reason='resposta inesperada'
         def call(method,url,**kw):
+            nonlocal reason
+            reason='falha de comunicação'
             resp=requests.request(method,url,timeout=(4,12),allow_redirects=False,**kw)
-            if not 200<=resp.status_code<300: raise ValueError()
+            reason='HTTP '+str(int(resp.status_code))
+            if 200<=resp.status_code<300:
+                reason='resposta inesperada'
             payload=resp.json()
-            if 'error' in payload or int(payload.get('status',{}).get('code',200))>=300: raise ValueError()
+            if not isinstance(payload,dict): raise ValueError()
+            if 'error' in payload:
+                code=payload['error']
+                if code in ('invalid_client','invalid_client_secret','invalid_code','invalid_grant',
+                            'invalid_scope','invalid_redirect_uri','access_denied','invalid_token'):
+                    reason=code
+                raise ValueError()
+            if not 200<=resp.status_code<300: raise ValueError()
+            status=int(payload.get('status',{}).get('code',200))
+            if 300<=status:
+                if status<=599: reason='Zoho '+str(status)
+                raise ValueError()
             return payload
         if action=='disconnect':
             session.pop('zmail',None)
             session.pop('zstate',None)
+            session.pop('zerror',None)
             return home()
         if action=='connect':
+            session.pop('zerror',None)
             state=secrets.token_urlsafe(32)
             session['zstate']=[state,int(time.time())]
             return redirect(AUTH+'auth?'+urlencode(dict(client_id=client,redirect_uri=CALLBACK,
@@ -61,14 +80,22 @@ def install(app):
             if request.path.endswith('/retorno'):
                 state,stamp=session.pop('zstate',['',0])
                 if not state or time.time()-stamp>600 or not secrets.compare_digest(state.encode(),request.args.get('state','').encode()): abort(403)
-                if not request.args.get('code'): return home()
+                stage='autorização'
+                if not request.args.get('code'):
+                    reason='código ausente'
+                    raise ValueError()
+                stage='troca do código'
                 token=call('POST',AUTH+'token',data=dict(code=request.args['code'],client_id=client,
                     client_secret=secret,redirect_uri=CALLBACK,grant_type='authorization_code'))['access_token']
+                stage='consulta da conta'
                 accounts=call('GET',API,headers={'Authorization':'Zoho-oauthtoken '+token})['data']
                 match=[a for a in accounts if str(a.get('primaryEmailAddress','')).lower()==address]
                 if len(match)!=1: return page(error='Use a conta corporativa vinculada ao seu perfil.')
+                stage='vínculo da caixa'
                 session['zmail']=cipher.encrypt(json.dumps([token,number(match[0]['accountId'])]).encode()).decode()
                 return home()
+            if request.method=='GET' and 'zerror' in session:
+                return page(error=session.pop('zerror'))
             if not session.get('zmail'): return page()
             token,aid=json.loads(cipher.decrypt(session['zmail'].encode(),ttl=3300))
             headers={'Authorization':'Zoho-oauthtoken '+token}
@@ -76,6 +103,7 @@ def install(app):
             def read(path,**params):
                 return call('GET',base+path,headers=headers,params=params)['data']
             if action=='send':
+                stage='envio'
                 to=request.form.get('to','').strip()
                 subject=request.form.get('subject','').strip()
                 body=request.form.get('body','').strip()
@@ -90,6 +118,7 @@ def install(app):
             box=request.args.get('box','inbox')
             if box not in ('inbox','unread','sent','write'): abort(400)
             if box=='write': return page(connected=True,box=box)
+            stage='consulta das pastas'
             folders=read('/folders')
             kind='sent' if box=='sent' else 'inbox'
             folder=next(f for f in folders if str(f.get('folderType','')).lower()==kind or str(f.get('folderName','')).lower()==kind)
@@ -97,6 +126,7 @@ def install(app):
             start=max(1,min(10001,request.args.get('start',1,type=int)))
             params=dict(folderId=fid,start=start,limit=20)
             if box=='unread': params['status']='unread'
+            stage='consulta das mensagens'
             items=read('/messages/view',**params) or []
             if request.args.get('mid'):
                 mid=number(request.args['mid'])
@@ -123,5 +153,9 @@ def install(app):
             session.pop('zmail',None)
             return home()
         except (requests.RequestException,ValueError,KeyError,TypeError,StopIteration,AttributeError):
-            error='Não foi possível confirmar o envio. Confira os enviados no Zoho antes de tentar novamente.' if action=='send' else 'Não foi possível abrir a caixa. Confira a autorização no Zoho.'
+            app.logger.warning('Zoho Mail: %s (%s)',stage,reason)
+            if request.path.endswith('/retorno'):
+                session['zerror']=f'Falha na conexão com o Zoho durante a etapa de {stage} ({reason}).'
+                return home()
+            error='Não foi possível confirmar o envio. Confira os enviados no Zoho antes de tentar novamente.' if action=='send' else f'Não foi possível abrir a caixa. Etapa de {stage} ({reason}).'
             return page(error=error)
