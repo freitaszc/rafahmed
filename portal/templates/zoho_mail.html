@@ -10,9 +10,9 @@
 <label class="upload">Anexar arquivos<input type="file" name="files" multiple accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.txt,.jpg,.jpeg,.png,.zip"><small>Até 5 arquivos e 10 MB no total. PDF, Word, Excel, PowerPoint, CSV, TXT, JPG, PNG ou ZIP.</small></label>
 <fieldset class="signature"><legend>Assinatura do Zoho</legend>
 {% for s in signatures %}<label><input type="radio" name="signature" value="{{s.id}}" {% if request.form.get('signature')==s.id or (not warning and loop.first and signatures|length==1) %}checked{% endif %}>{{s.name}}
-{% if s.image %}<img class="sig" src="{{base}}?signature={{s.id}}" alt="Não foi possível carregar a imagem da assinatura.">{% endif %}{% if s.missing %}<small>Imagem não disponível no portal.</small>{% endif %}<span class="body">{{s.text}}</span></label>
+{% if s.image %}<img class="sig" src="{{s.image}}" alt="Não foi possível carregar a imagem da assinatura.">{% endif %}{% if s.missing %}<small>Imagem não disponível no portal.</small>{% endif %}<span class="body">{{s.text}}</span></label>
 {% else %}<small>Nenhuma assinatura disponível nesta conexão. Confira as configurações no Zoho Mail.</small>{% endfor %}
-<label><input type="radio" name="signature" value="" {% if signatures|length!=1 or (warning and not request.form.get('signature')) %}checked{% endif %}>Sem assinatura</label></fieldset><button name="action" value="send">Enviar mensagem</button></form>{% endmacro %}
+<label><input type="radio" name="signature" value="" {% if (signatures|length!=1 and not warning) or (warning and not request.form.get('signature')) %}checked{% endif %}>Sem assinatura</label></fieldset><button name="action" value="send">Enviar mensagem</button></form>{% endmacro %}
 <header><b>RAFAHMED</b><a href="{{url_for('home')}}">Voltar ao portal</a></header><main>
 <div class="row"><h1>Meu e-mail</h1><a target="_blank" rel="noopener noreferrer" href="https://mail.zoho.com/">Abrir Zoho Mail em nova aba</a></div>
 {% if waiting %}<section><h2>Conexão pendente</h2><p>A caixa de entrada ainda não está conectada ao portal. Por enquanto, leia e envie mensagens pelo Zoho Mail.</p><a class="cta" href="https://mail.zoho.com/" target="_blank" rel="noopener noreferrer">Acessar meu e-mail</a></section>

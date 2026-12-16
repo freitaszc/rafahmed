@@ -314,7 +314,7 @@ def create_app(config=None):
           'Content-Security-Policy':"default-src 'self'; object-src 'none'; style-src 'self' 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"})
         if request.endpoint=='mailbox':
             policy=response.headers['Content-Security-Policy']
-            response.headers['Content-Security-Policy']=policy.replace("form-action 'self';", "form-action 'self' https://accounts.zoho.com;")
+            response.headers['Content-Security-Policy']=policy.replace("form-action 'self';", "form-action 'self' https://accounts.zoho.com; img-src 'self' https://mail.zoho.com/zm/ImageSignature;")
         return response
 
     @app.teardown_request

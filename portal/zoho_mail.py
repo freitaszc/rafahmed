@@ -225,10 +225,6 @@ def install(app):
                         if data.startswith(magic):
                             return Response(data,mimetype=mime,headers={'Cache-Control':'private, no-store'})
                     abort(404)
-            if request.method=='GET' and request.args.get('signature'):
-                sig=next((s for s in choices() if s['id']==request.args['signature']),None)
-                if not sig or not sig['image']: abort(404)
-                return picture(sig['image'])
             if action=='send':
                 stage='preparação'
                 to=request.form.get('to','').strip()
@@ -257,7 +253,7 @@ def install(app):
                     sig=next((s for s in choices() if s['id']==selected),None)
                     if not sig: return problem('A assinatura ficou indisponível. Confira antes de enviar.')
                     if sig['image']:
-                        content+='<br><img width="550" style="max-width:100%;height:auto" alt="RAFAHMED" src="'+escape(sig['image'].removeprefix('https://mail.zoho.com'))+'">'
+                        content+='<br><img width="550" style="max-width:100%;height:auto" alt="RAFAHMED" src="'+escape(sig['image'])+'">'
                     if sig['text']: content+='<br>'+escape(sig['text']).replace('\n','<br>')
                 payload=dict(fromAddress=address,toAddress=to,subject=subject,content=content,mailFormat='html')
                 if parts:
