@@ -101,6 +101,16 @@ class MailImages(HTMLParser):
         if tag=='img':
             self.sources.append(dict(attrs).get('src') or '')
 
+PAULO_SIGNATURE='https://www.rafahmed.com.br/static/assinaturas/27bdfdd59917055868feb2b31530ee89.png'
+
+def signature_image(src,aid,address):
+    image=zoho_image(src,aid)
+    if image and address=='paulo@rafahmed.com.br':
+        filename=parse_qs(urlsplit(image).query).get('fileName',[''])[0]
+        if filename.lower().endswith('assinatura_paulo_hd.png'):
+            return PAULO_SIGNATURE
+    return image
+
 def zoho_image(src,aid):
     parts=urlsplit(src)
     if parts.scheme not in ('','https') or parts.netloc not in ('','mail.zoho.com'):
@@ -205,7 +215,7 @@ def install(app):
                 for item in (raw if isinstance(raw,list) else [raw]):
                     source=item.get('content') or ''
                     images=MailImages(source).sources
-                    img=next((zoho_image(s,aid) for s in images if zoho_image(s,aid)),None)
+                    img=next((signature_image(s,aid,address) for s in images if zoho_image(s,aid)),None)
                     label=Plain().render(source)
                     if img or label:
                         result.append(dict(id=number(item['id']),name=item.get('name') or 'Assinatura',
@@ -304,11 +314,12 @@ def install(app):
                 source=read(path+'/content')['content']
                 body=parser.render(source)
                 images=MailImages(source).sources
-                pics=[s for s in images if s.startswith('cid:') or zoho_image(s,aid)][:6]
+                pics=[s for s in images if s==PAULO_SIGNATURE or s.startswith('cid:') or zoho_image(s,aid)][:6]
                 if request.args.get('pic'):
                     idx=int(number(request.args['pic']))
                     if idx>=len(pics): abort(404)
                     src=pics[idx]
+                    if src==PAULO_SIGNATURE: return redirect(PAULO_SIGNATURE,302)
                     if src.startswith('cid:'):
                         return picture(base+path+'/inline',{'contentId':src[4:].strip('<>')})
                     return picture(zoho_image(src,aid))
