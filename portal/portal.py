@@ -268,7 +268,8 @@ def create_app(config=None):
         if request.method=='POST':
             if not session.get('csrf') or not secrets.compare_digest(session['csrf'].encode(),request.form.get('csrf','').encode()):
                 abort(403)
-            db().execute('BEGIN IMMEDIATE')
+            if request.endpoint!='mailbox':
+                db().execute('BEGIN IMMEDIATE')
         session.setdefault('csrf',secrets.token_hex(24))
         g.user=one('SELECT id,name,role,org,version FROM account WHERE id=? AND active=1 AND version=?',
                    session.get('uid'),session.get('version'))
@@ -861,4 +862,9 @@ def create_app(config=None):
     @app.errorhandler(409)
     def invalid(error):
         return render_template('portal.html',mode='error',status=error.code),error.code
+    if __package__:
+        from . import zoho_mail
+    else:
+        import zoho_mail
+    zoho_mail.install(app)
     return app
