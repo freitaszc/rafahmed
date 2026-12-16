@@ -87,7 +87,36 @@ def number(value):
     if not re.fullmatch('[0-9]{1,25}',str(value)): abort(400)
     return str(value)
 
+from html import escape
+from urllib.parse import urlsplit, parse_qs
+from werkzeug.utils import secure_filename
+
+class MailImages(HTMLParser):
+    def __init__(self,source):
+        super().__init__()
+        self.sources=[]
+        self.feed(source)
+        self.close()
+    def handle_starttag(self,tag,attrs):
+        if tag=='img':
+            self.sources.append(dict(attrs).get('src') or '')
+
+def zoho_image(src,aid):
+    parts=urlsplit(src)
+    if parts.scheme not in ('','https') or parts.netloc not in ('','mail.zoho.com'):
+        return None
+    if parts.path!='/zm/ImageSignature' or parse_qs(parts.query).get('accountId')!=[str(aid)]:
+        return None
+    return 'https://mail.zoho.com/zm/ImageSignature?'+parts.query
+
 def install(app):
+    class PortalRequest(app.request_class):
+        @property
+        def max_content_length(self):
+            if self.endpoint=='mailbox' and self.method=='POST' and self.mimetype=='multipart/form-data':
+                return 11*1024*1024
+            return super().max_content_length
+    app.request_class=PortalRequest
     @app.get('/email/retorno')
     @app.route('/email/',methods=['GET','POST'])
     def mailbox():
@@ -170,13 +199,78 @@ def install(app):
             base=API+'/'+number(aid)
             def read(path,**params):
                 return call('GET',base+path,headers=headers,params=params)['data']
+            def signatures():
+                raw=call('GET',API+'/signature',headers=headers)['data'] or []
+                result=[]
+                for item in (raw if isinstance(raw,list) else [raw]):
+                    source=item.get('content') or ''
+                    images=MailImages(source).sources
+                    img=next((zoho_image(s,aid) for s in images if zoho_image(s,aid)),None)
+                    label=Plain().render(source)
+                    if img or label:
+                        result.append(dict(id=number(item['id']),name=item.get('name') or 'Assinatura',
+                                           text=label,image=img,missing=bool(images and not img)))
+                return result
+            def choices():
+                try:
+                    return signatures()
+                except (requests.RequestException,ValueError,KeyError,TypeError,AttributeError):
+                    return []
+            def picture(url,params=None):
+                with requests.get(url,headers=headers,params=params,timeout=(3,8),stream=True,allow_redirects=False) as r:
+                    if r.status_code!=200: abort(404)
+                    data=r.raw.read(2097153)
+                    if len(data)>2097152: abort(413)
+                    for magic,mime in [(b'\x89PNG\r\n\x1a\n','image/png'),(b'\xff\xd8\xff','image/jpeg'),(b'GIF8','image/gif')]:
+                        if data.startswith(magic):
+                            return Response(data,mimetype=mime,headers={'Cache-Control':'private, no-store'})
+                    abort(404)
+            if request.method=='GET' and request.args.get('signature'):
+                sig=next((s for s in choices() if s['id']==request.args['signature']),None)
+                if not sig or not sig['image']: abort(404)
+                return picture(sig['image'])
             if action=='send':
-                stage='envio'
+                stage='preparação'
                 to=request.form.get('to','').strip()
                 subject=request.form.get('subject','').strip()
                 body=request.form.get('body','').strip()
                 if not re.fullmatch(r'[\w.+-]+@[\w.-]+\.[a-zA-Z]{2,}',to) or not subject or len(subject)>200 or '\n' in subject or '\r' in subject or not body: abort(400)
-                payload=dict(fromAddress=address,toAddress=to,subject=subject,content=body,mailFormat='plaintext')
+                def problem(reason):
+                    return page(connected=True,box='write',signatures=choices(),warning=reason,
+                                reply_id=request.form.get('reply','')),400
+                if len(body)>5000: return problem('Reduza a mensagem para 5.000 caracteres.')
+                uploads=[f for f in request.files.getlist('files') if f.filename]
+                if len(uploads)>5: return problem('Selecione até cinco arquivos.')
+                parts=[]
+                remaining=10*1024*1024
+                for f in uploads:
+                    name=secure_filename(f.filename)
+                    if not name or '.' not in name or name.rsplit('.',1)[-1].lower() not in ('pdf','doc','docx','xls','xlsx','ppt','pptx','csv','txt','jpg','jpeg','png','zip'):
+                        return problem('Formato de arquivo não aceito.')
+                    data=f.read(remaining+1)
+                    remaining-=len(data)
+                    if not data or remaining<0: return problem('Verifique se há arquivos vazios ou acima do limite total de 10 MB.')
+                    parts.append(('attach',(name,data,'application/octet-stream')))
+                content='<div>'+escape(body).replace('\n','<br>')+'</div>'
+                selected=request.form.get('signature','')
+                if selected:
+                    sig=next((s for s in choices() if s['id']==selected),None)
+                    if not sig: return problem('A assinatura ficou indisponível. Confira antes de enviar.')
+                    if sig['image']:
+                        content+='<br><img width="550" style="max-width:100%;height:auto" alt="RAFAHMED" src="'+escape(sig['image'].removeprefix('https://mail.zoho.com'))+'">'
+                    if sig['text']: content+='<br>'+escape(sig['text']).replace('\n','<br>')
+                payload=dict(fromAddress=address,toAddress=to,subject=subject,content=content,mailFormat='html')
+                if parts:
+                    stage='anexos'
+                    try:
+                        stored=call('POST',base+'/messages/attachments',headers=headers,
+                            params={'uploadType':'multipart','isInline':'false'},files=parts)['data']
+                        if isinstance(stored,dict): stored=[stored]
+                        if len(stored)!=len(parts): raise ValueError()
+                        payload['attachments']=[{k:f[k] for k in ('storeName','attachmentPath','attachmentName')} for f in stored]
+                    except (requests.RequestException,KeyError,TypeError,ValueError,AttributeError):
+                        return problem('O Zoho não confirmou os anexos. Nada foi enviado. Selecione os arquivos novamente.')
+                stage='envio'
                 path='/messages'
                 if request.form.get('reply'):
                     path+='/'+number(request.form['reply'])
@@ -185,7 +279,7 @@ def install(app):
                 return redirect(request.script_root+'/email/?box=sent',303)
             box=request.args.get('box','inbox')
             if box not in ('inbox','unread','sent','write'): abort(400)
-            if box=='write': return page(connected=True,box=box)
+            if box=='write': return page(connected=True,box=box,signatures=choices())
             stage='consulta das pastas'
             if notice:
                 db_conn=getattr(g,'conn',None)
@@ -211,7 +305,17 @@ def install(app):
                 msg=next(x for x in items if str(x['messageId'])==mid)
                 path='/folders/'+fid+'/messages/'+mid
                 parser=Plain()
-                body=parser.render(read(path+'/content')['content'])
+                source=read(path+'/content')['content']
+                body=parser.render(source)
+                images=MailImages(source).sources
+                pics=[s for s in images if s.startswith('cid:') or zoho_image(s,aid)][:6]
+                if request.args.get('pic'):
+                    idx=int(number(request.args['pic']))
+                    if idx>=len(pics): abort(404)
+                    src=pics[idx]
+                    if src.startswith('cid:'):
+                        return picture(base+path+'/inline',{'contentId':src[4:].strip('<>')})
+                    return picture(zoho_image(src,aid))
                 files=[]
                 if str(msg.get('hasAttachment'))=='1':
                     files=read(path+'/attachmentinfo').get('attachments',[])
@@ -222,10 +326,9 @@ def install(app):
                         if r.status_code!=200: raise ValueError()
                         data=r.raw.read(10485761)
                         if len(data)>10485760: abort(413)
-                    from werkzeug.utils import secure_filename
                     name=secure_filename(file['attachmentName']) or 'arquivo'
                     return Response(data,mimetype='application/octet-stream',headers={'Content-Disposition':'attachment; filename="'+name+'"'})
-                return page(connected=True,box=box,msg=msg,body=body,files=files,start=start)
+                return page(connected=True,box=box,msg=msg,body=body,files=files,start=start,pics=pics,signatures=choices() if box!='sent' else [])
             return page(connected=True,box=box,items=items,start=start)
         except InvalidToken:
             if notice: return '',204
