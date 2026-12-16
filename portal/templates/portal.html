@@ -193,7 +193,7 @@ main>[role=status]{margin:0;padding:14px;background:#dbf3ec;text-align:center;fo
 {% for key,label,icon in menu %}<a href="{{url_for('home') if key=='agenda' and request.args.get('estado') else ''}}#{{key}}" {% if key=='inicio' %}class="active"{% endif %}>{{ico(icon)}}{{label}}</a>{% endfor %}
 {% if manage or member %}<a href="{{url_for('ambiente')}}">{{ico('inbox')}}{{'Pesquisas' if member else 'Ambiente de trabalho'}}</a>{% endif %}
 {% if manage %}<a href="{{url_for('indicators')}}">{{ico('chart')}}Indicadores</a>{% endif %}
-{% if role in ('admin','staff') and not session.practice %}<a href="https://mail.zoho.com/" target="_blank" rel="noopener noreferrer" title="Abrir o Zoho Mail em nova aba" aria-label="Meu e-mail (Zoho Mail em nova aba)">{{ico('zoho')}}Meu e-mail</a>{% endif %}
+{% if role in ('admin','staff') and not session.practice %}<a href="{{request.script_root}}/email/">{{ico('zoho')}}Meu e-mail</a>{% endif %}
 </nav></aside>
 <div class="work"><div class="topline"><strong>{{roles[role]}}{% if role=='manager' %} · {{orgs[0].name}}{% endif %}</strong>
 {% if not session.practice %}<a href="{{url_for('recover')}}">Redefinir senha</a>{% endif %}<span class="avatar">{{g.user.name[:1]|upper}}</span><form method="post" action="{{url_for('logout')}}">{{token()}}<button>Sair</button></form></div>
@@ -375,37 +375,7 @@ main>[role=status]{margin:0;padding:14px;background:#dbf3ec;text-align:center;fo
 <div class="daylist" aria-live="polite"></div>
 {% for event in scheduled if event.slot %}<span hidden data-day="{{event.slot[:10]}}" data-id="{{event.id}}">{{event.slot[11:16]}} · RM{{event.id}} · {{event.service}}</span>{% endfor %}
 </div>
-<script>
-(()=>{
-const root=document.getElementById('rmcal'),today=root.dataset.now,grid=root.querySelector('.days'),list=root.querySelector('.daylist'),events=[...root.querySelectorAll('[data-day]')];
-const pad=n=>String(n).padStart(2,'0'),format=new Intl.DateTimeFormat('pt-BR',{month:'long',year:'numeric'});
-let selected=today;
-function draw(focus=false){
-const [y,m,d]=selected.split('-').map(Number),first=new Date(y,m-1,1),title=format.format(first);
-root.querySelector('strong').textContent=title[0].toUpperCase()+title.slice(1);
-grid.replaceChildren();
-for(const label of ['Dom','Seg','Ter','Qua','Qui','Sex','Sáb']){const el=document.createElement('span');el.textContent=label;grid.append(el)}
-for(let i=1;i<=new Date(y,m,0).getDate();i++){
-const key=y+'-'+pad(m)+'-'+pad(i),b=document.createElement('button'),count=events.filter(e=>e.dataset.day===key).length;
-b.type='button';b.textContent=i;
-if(i===1)b.style.gridColumnStart=first.getDay()+1;
-if(count)b.className='busy';
-if(key===today)b.setAttribute('aria-current','date');
-b.setAttribute('aria-label',i+' de '+title+' · '+count+' agendamento(s)');
-b.setAttribute('aria-pressed',String(i===d));b.onclick=()=>{selected=key;draw(true)};grid.append(b);
-if(focus&&i===d)b.focus({preventScroll:true});
-}
-const matches=events.filter(e=>e.dataset.day===selected);
-list.textContent=pad(d)+'/'+pad(m)+(matches.length?' · Compromissos':' · Nenhum compromisso agendado.');
-for(const e of matches){const a=document.createElement('a');a.href=root.dataset.base+'#rm-ticket-'+e.dataset.id;a.textContent=e.textContent;list.append(a)}
-}
-root.querySelectorAll('.calbar button').forEach((btn,index)=>btn.onclick=()=>{
-const [y,m]=selected.split('-').map(Number),next=new Date(y,m-1+index-1,1);
-selected=index===1?today:next.getFullYear()+'-'+pad(next.getMonth()+1)+'-01';draw();
-});
-draw();root.hidden=false;
-})();
-</script>
+<script defer src="{{request.script_root}}/static/calendar_rm.js"></script>
 <nav class="tabs" aria-label="Filtrar solicitações">{% for state in ['']+states %}<a class="{{'chosen' if state==pick}}" href="{{url_for('home',estado=state)}}#agenda">{{state or 'Todos'}}</a>{% endfor %}</nav>
 {% for t in (scheduled if pick=='Agendado' else tickets) if not pick or t.state==pick %}<article id="rm-ticket-{{t.id}}" style="scroll-margin-top:24px"><small class="pill {{'received' if t.state=='Recebido' else 'complete' if t.state=='Concluído'}}">RM{{t.id}} · {{t.state}}</small><br><b>{{t.service}}</b><p>{{t.institution}}{% if role in ['admin','staff'] %} · {{t.requester}}{% endif %}</p>
 {% if t.topic %}<p style="overflow-wrap:anywhere"><b>Tema</b> · {{t.topic}}{% if t.audience %}<br>Público estimado · {{t.audience}} pessoa{{'s' if t.audience!=1}}{% endif %}{% if t.requested_minutes %}<br>Tempo disponível · {{t.requested_minutes}} min{% endif %}</p>{% endif %}
