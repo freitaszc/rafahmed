@@ -10,13 +10,78 @@ CALLBACK='https://www.rafahmed.com.br/portal/email/retorno'
 SCOPE='ZohoMail.accounts.READ,ZohoMail.folders.READ,ZohoMail.messages.READ,ZohoMail.messages.CREATE'
 
 class Plain(HTMLParser):
+    """Compact HTML layout for the escaped plain-text reader."""
+    blocks={'div','li','tr','section','article','blockquote','ul','ol','table','header','footer'}
+    paragraphs={'p','h1','h2','h3','h4','h5','h6'}
+
     def __init__(self):
         super().__init__()
         self.parts=[]
+        self.hidden=None
+        self.pre=False
+        self.breaks=0
+        self.space=False
+        self.html=False
+
     def handle_data(self,data):
-        self.parts.append(data)
+        if self.hidden:
+            return
+        if self.pre:
+            self.parts.append(data)
+            return
+        text=re.sub(r'\s+', ' ', data)
+        if text.strip():
+            if self.parts:
+                if self.breaks:
+                    self.parts.append('\n'*self.breaks)
+                elif self.space or text.startswith(' '):
+                    self.parts.append(' ')
+            self.parts.append(text.strip())
+            self.breaks=0
+            self.space=text.endswith(' ')
+        elif text:
+            self.space=True
+
     def handle_starttag(self,tag,attrs):
-        if tag in ('div','br','p','li','tr'): self.parts.append('\n')
+        self.html=True
+        if self.hidden:
+            return
+        if tag in ('script','style','head','title'):
+            self.hidden=tag
+        elif tag=='pre':
+            if self.parts:
+                self.parts.append('\n')
+            self.pre=True
+            self.breaks=0
+        elif tag=='br':
+            if self.pre:
+                self.parts.append('\n')
+            else:
+                self.breaks=min(2,self.breaks+1)
+        elif tag in self.paragraphs:
+            self.breaks=2
+        elif tag in self.blocks:
+            self.breaks=max(1,self.breaks)
+        elif tag in ('td','th'):
+            self.space=True
+
+    def handle_endtag(self,tag):
+        if self.hidden:
+            if tag==self.hidden:
+                self.hidden=None
+            return
+        if tag=='pre':
+            self.pre=False
+            self.breaks=1
+        elif tag in self.blocks or tag in self.paragraphs:
+            self.breaks=max(self.breaks,2 if tag in self.paragraphs else 1)
+
+    def render(self,source):
+        self.feed(source)
+        self.close()
+        if self.html:
+            return ''.join(self.parts).strip('\n')
+        return re.sub(r'\n(?:[ \t]*\n)+','\n\n',source.replace('\r\n','\n')).strip()
 
 def number(value):
     if not re.fullmatch('[0-9]{1,25}',str(value)): abort(400)
@@ -133,7 +198,7 @@ def install(app):
                 msg=next(x for x in items if str(x['messageId'])==mid)
                 path='/folders/'+fid+'/messages/'+mid
                 parser=Plain()
-                parser.feed(read(path+'/content')['content'])
+                body=parser.render(read(path+'/content')['content'])
                 files=[]
                 if str(msg.get('hasAttachment'))=='1':
                     files=read(path+'/attachmentinfo').get('attachments',[])
@@ -147,7 +212,7 @@ def install(app):
                     from werkzeug.utils import secure_filename
                     name=secure_filename(file['attachmentName']) or 'arquivo'
                     return Response(data,mimetype='application/octet-stream',headers={'Content-Disposition':'attachment; filename="'+name+'"'})
-                return page(connected=True,box=box,msg=msg,body=''.join(parser.parts),files=files,start=start)
+                return page(connected=True,box=box,msg=msg,body=body,files=files,start=start)
             return page(connected=True,box=box,items=items,start=start)
         except InvalidToken:
             session.pop('zmail',None)
