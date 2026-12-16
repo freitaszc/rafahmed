@@ -312,6 +312,9 @@ def create_app(config=None):
         response.headers.update({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff',
           'X-Frame-Options':'DENY','Permissions-Policy':'camera=(), microphone=(), geolocation=()','Referrer-Policy':'no-referrer',
           'Content-Security-Policy':"default-src 'self'; object-src 'none'; style-src 'self' 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"})
+        if request.endpoint=='mailbox':
+            policy=response.headers['Content-Security-Policy']
+            response.headers['Content-Security-Policy']=policy.replace("form-action 'self';", "form-action 'self' https://accounts.zoho.com;")
         return response
 
     @app.teardown_request
