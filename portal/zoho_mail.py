@@ -127,19 +127,28 @@ def install(app):
                 return 11*1024*1024
             return super().max_content_length
     app.request_class=PortalRequest
+    @app.route('/email/atendimento/',methods=['GET','POST'])
     @app.get('/email/retorno')
     @app.route('/email/',methods=['GET','POST'])
     def mailbox():
         if session.get('practice') or g.user['role'] not in ('staff','admin'): abort(403)
-        notice=request.method=='GET' and request.args.get('notice')=='1' and request.path.endswith('/email/')
-        if notice and not session.get('zmail'):
+        office=request.path.endswith('/atendimento/') or (
+            request.path.endswith('/retorno') and request.args.get('state','').startswith('desk.'))
+        primary=os.getenv('ZOHO_MAIL_USER_'+str(g.user['id']),'').strip().lower()
+        allowed=g.user['role']=='admin' and primary=='paulo@rafahmed.com.br'
+        if office and not allowed:
+            abort(403)
+        route='/email/atendimento/' if office else '/email/'
+        mail_key,error_key,state_key=('desk_mail','desk_error','desk_state') if office else ('zmail','zerror','zstate')
+        notice=request.method=='GET' and request.args.get('notice')=='1' and request.path.endswith(route)
+        if notice and not session.get(mail_key):
             return '',204
         client=os.getenv('ZOHO_CLIENT_ID','').strip()
         secret=os.getenv('ZOHO_CLIENT_SECRET','').strip()
         user=str(g.user['id'])
-        address=os.getenv('ZOHO_MAIL_USER_'+user,'').strip().lower()
+        address='atendimento@rafahmed.com.br' if office else primary
         def page(**kw):
-            return render_template('zoho_mail.html',address=address,**kw)
+            return render_template('zoho_mail.html',address=address,office=office,allowed=allowed,route=route,**kw)
         if not (client and secret and re.fullmatch('[a-z0-9._-]+@rafahmed[.]com[.]br',address)):
             return page(waiting=True)
         import requests
@@ -148,7 +157,7 @@ def install(app):
         cipher=Fernet(base64.urlsafe_b64encode(key))
         action=request.form.get('action') if request.method=='POST' else ''
         def home():
-            return redirect(request.script_root+'/email/',303)
+            return redirect(request.script_root+route,303)
         stage='sessão'
         reason='resposta inesperada'
         def call(method,url,**kw):
@@ -173,19 +182,19 @@ def install(app):
                 raise ValueError()
             return payload
         if action=='disconnect':
-            session.pop('zmail',None)
-            session.pop('zstate',None)
-            session.pop('zerror',None)
+            session.pop(mail_key,None)
+            session.pop(state_key,None)
+            session.pop(error_key,None)
             return home()
         if action=='connect':
-            session.pop('zerror',None)
-            state=secrets.token_urlsafe(32)
-            session['zstate']=[state,int(time.time())]
+            session.pop(error_key,None)
+            state=('desk.' if office else '')+secrets.token_urlsafe(32)
+            session[state_key]=[state,int(time.time())]
             return redirect(AUTH+'auth?'+urlencode(dict(client_id=client,redirect_uri=CALLBACK,
                 response_type='code',scope=SCOPE,state=state,access_type='online')),303)
         try:
             if request.path.endswith('/retorno'):
-                state,stamp=session.pop('zstate',['',0])
+                state,stamp=session.pop(state_key,['',0])
                 if not state or time.time()-stamp>600 or not secrets.compare_digest(state.encode(),request.args.get('state','').encode()): abort(403)
                 stage='autorização'
                 if not request.args.get('code'):
@@ -199,12 +208,12 @@ def install(app):
                 match=[a for a in accounts if str(a.get('primaryEmailAddress','')).lower()==address]
                 if len(match)!=1: return page(error='Use a conta corporativa vinculada ao seu perfil.')
                 stage='vínculo da caixa'
-                session['zmail']=cipher.encrypt(json.dumps([token,number(match[0]['accountId'])]).encode()).decode()
+                session[mail_key]=cipher.encrypt(json.dumps([token,number(match[0]['accountId'])]).encode()).decode()
                 return home()
-            if not notice and request.method=='GET' and 'zerror' in session:
-                return page(error=session.pop('zerror'))
-            if not session.get('zmail'): return page()
-            token,aid=json.loads(cipher.decrypt(session['zmail'].encode(),ttl=3300))
+            if not notice and request.method=='GET' and error_key in session:
+                return page(error=session.pop(error_key))
+            if not session.get(mail_key): return page()
+            token,aid=json.loads(cipher.decrypt(session[mail_key].encode(),ttl=3300))
             headers={'Authorization':'Zoho-oauthtoken '+token}
             base=API+'/'+number(aid)
             def read(path,**params):
@@ -282,7 +291,7 @@ def install(app):
                     path+='/'+number(request.form['reply'])
                     payload['action']='reply'
                 call('POST',base+path,headers=headers,json=payload)
-                return redirect(request.script_root+'/email/?box=sent',303)
+                return redirect(request.script_root+route+'?box=sent',303)
             box=request.args.get('box','inbox')
             if box not in ('inbox','unread','sent','write'): abort(400)
             if box=='write': return page(connected=True,box=box,signatures=choices())
@@ -339,13 +348,13 @@ def install(app):
             return page(connected=True,box=box,items=items,start=start)
         except InvalidToken:
             if notice: return '',204
-            session.pop('zmail',None)
+            session.pop(mail_key,None)
             return home()
         except (requests.RequestException,ValueError,KeyError,TypeError,StopIteration,AttributeError):
             if notice: return '',503
             app.logger.warning('Zoho Mail: %s (%s)',stage,reason)
             if request.path.endswith('/retorno'):
-                session['zerror']=f'Falha na conexão com o Zoho durante a etapa de {stage} ({reason}).'
+                session[error_key]=f'Falha na conexão com o Zoho durante a etapa de {stage} ({reason}).'
                 return home()
             error='Não foi possível confirmar o envio. Confira os enviados no Zoho antes de tentar novamente.' if action=='send' else f'Não foi possível abrir a caixa. Etapa de {stage} ({reason}).'
             return page(error=error)
