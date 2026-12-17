@@ -103,6 +103,9 @@ class MailImages(HTMLParser):
 
 PAULO_SIGNATURE='https://www.rafahmed.com.br/static/assinaturas/27bdfdd59917055868feb2b31530ee89.png'
 
+OFFICE_SIGNATURE='https://www.rafahmed.com.br/static/assinaturas/atendimento-561b9aceb41b.png'
+PUBLIC_SIGNATURES=(PAULO_SIGNATURE,OFFICE_SIGNATURE)
+
 def signature_image(src,aid,address):
     image=zoho_image(src,aid)
     if image and address=='paulo@rafahmed.com.br':
@@ -221,6 +224,8 @@ def install(app):
             def read(path,**params):
                 return call('GET',base+path,headers=headers,params=params)['data']
             def signatures():
+                if address=='atendimento@rafahmed.com.br':
+                    return [dict(id='office',name='Central de Atendimento',text='',image=OFFICE_SIGNATURE,missing=False)]
                 raw=call('GET',API+'/signature',headers=headers)['data'] or []
                 result=[]
                 for item in (raw if isinstance(raw,list) else [raw]):
@@ -274,7 +279,7 @@ def install(app):
                     sig=next((s for s in choices() if s['id']==selected),None)
                     if not sig: return problem('A assinatura ficou indisponível. Confira antes de enviar.')
                     if sig['image']:
-                        content+='<br><img width="550" style="max-width:100%;height:auto" alt="RAFAHMED" src="'+escape(sig['image'])+'">'
+                        content+='<br><img width="550" style="max-width:100%;height:auto" alt="'+escape(address)+'" src="'+escape(sig['image'])+'">'
                     if sig['text']: content+='<br>'+escape(sig['text']).replace('\n','<br>')
                 payload=dict(fromAddress=address,toAddress=to,subject=subject,content=content,mailFormat='html')
                 if parts:
@@ -325,12 +330,12 @@ def install(app):
                 source=read(path+'/content')['content']
                 body=parser.render(source)
                 images=MailImages(source).sources
-                pics=[s for s in images if s==PAULO_SIGNATURE or s.startswith('cid:') or zoho_image(s,aid)][:6]
+                pics=[s for s in images if s in PUBLIC_SIGNATURES or s.startswith('cid:') or zoho_image(s,aid)][:6]
                 if request.args.get('pic'):
                     idx=int(number(request.args['pic']))
                     if idx>=len(pics): abort(404)
                     src=pics[idx]
-                    if src==PAULO_SIGNATURE: return redirect(PAULO_SIGNATURE,302)
+                    if src in PUBLIC_SIGNATURES: return redirect(src,302)
                     if src.startswith('cid:'):
                         return picture(base+path+'/inline',{'contentId':src[4:].strip('<>')})
                     return picture(zoho_image(src,aid))

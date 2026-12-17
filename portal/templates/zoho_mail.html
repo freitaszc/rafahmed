@@ -8,7 +8,7 @@
 {% macro compose(reply=none) %}<form enctype="multipart/form-data" method="post" action="{{base}}"><input type="hidden" name="csrf" value="{{session.csrf}}">{% if reply or reply_id %}<input type="hidden" name="reply" value="{{reply.messageId if reply else reply_id}}">{% endif %}
 <label>Para<input type="email" name="to" required value="{{reply.fromAddress if reply else request.form.get('to','')}}" {% if reply %}readonly{% endif %}></label><label>Assunto<input name="subject" required maxlength="200" value="{{'Re: '+(reply.subject or '') if reply else request.form.get('subject','')}}"></label><label>Mensagem<textarea name="body" rows="8" required maxlength="5000">{{request.form.get('body','')}}</textarea></label>
 <label class="upload">Anexar arquivos<input type="file" name="files" multiple accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.txt,.jpg,.jpeg,.png,.zip"><small>Até 5 arquivos e 10 MB no total. PDF, Word, Excel, PowerPoint, CSV, TXT, JPG, PNG ou ZIP.</small></label>
-<fieldset class="signature"><legend>Assinatura do Zoho</legend>
+<fieldset class="signature"><legend>Assinatura de e-mail</legend>
 {% for s in signatures %}<label><input type="radio" name="signature" value="{{s.id}}" {% if request.form.get('signature')==s.id or (not warning and loop.first and signatures|length==1) %}checked{% endif %}>{{s.name}}
 {% if s.image %}<img class="sig" src="{{s.image}}" alt="Não foi possível carregar a imagem da assinatura.">{% endif %}{% if s.missing %}<small>Imagem não disponível no portal.</small>{% endif %}<span class="body">{{s.text}}</span></label>
 {% else %}<small>Nenhuma assinatura disponível nesta conexão. Confira as configurações no Zoho Mail.</small>{% endfor %}
