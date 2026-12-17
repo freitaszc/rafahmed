@@ -73,6 +73,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS staff_time ON ticket(staff,slot) WHERE state='
 CREATE UNIQUE INDEX IF NOT EXISTS person_time ON ticket(owner,slot) WHERE state='Agendado' AND kind='individual';
 CREATE TABLE IF NOT EXISTS history(id INTEGER PRIMARY KEY,actor INTEGER,event TEXT,org INTEGER,target INTEGER,created TEXT DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE IF NOT EXISTS preference(ticket INTEGER PRIMARY KEY REFERENCES ticket(id),day TEXT NOT NULL,period TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS site_contact(ticket INTEGER PRIMARY KEY REFERENCES ticket(id),fingerprint TEXT UNIQUE NOT NULL,payload TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS outbox(ticket INTEGER PRIMARY KEY REFERENCES ticket,sent TEXT);
 """
 
@@ -271,6 +272,8 @@ def create_app(config=None):
             if request.endpoint!='mailbox':
                 db().execute('BEGIN IMMEDIATE')
         session.setdefault('csrf',secrets.token_hex(24))
+        if request.endpoint=='site_contact':
+            return
         g.user=one('SELECT id,name,role,org,version FROM account WHERE id=? AND active=1 AND version=?',
                    session.get('uid'),session.get('version'))
         if request.endpoint not in ('login','activate','static','recover') and not g.user:
@@ -306,6 +309,74 @@ def create_app(config=None):
                 session['persona']='admin'
                 return redirect(url_for('home'))
             os.utime(path,None)
+
+    def contact_cipher():
+        from cryptography.fernet import Fernet
+        from base64 import urlsafe_b64encode
+        return Fernet(urlsafe_b64encode(sha256(('site:'+app.secret_key).encode()).digest()))
+
+    @app.route('/contato',methods=['GET','POST'])
+    def site_contact():
+        if request.method=='GET':
+            return dict(csrf=session['csrf'])
+        if request.form.get('website') or request.form.get('consent')!='yes':
+            abort(400)
+        profile=required('profile',20)
+        service=required('service',60)
+        options={'Empresa':('Apoio à adequação à NR-1','Apoio à NR-1'),'Igreja':PROGRAMS,
+                 'Participante':('Atendimento individual','Orientação sobre acesso','Informações gerais'),
+                 'Profissional':('Candidatura',)}
+        common=('Proposta institucional','Demonstração','Conversa com a equipe','Campanha','Relatório institucional','Reunião de devolutiva','Atendimento individual')+ACTIVITIES
+        institution=profile in ('Empresa','Igreja')
+        if profile not in options or service not in options[profile]+(common if institution else ()):
+            abort(400)
+        data=dict(profile=profile,name=required('name',90),email=required('email',160).lower(),
+                  phone=required('phone',22),org=required('org',90) if institution else '',
+                  note=request.form.get('note','').strip(),day=request.form.get('day',''),size=request.form.get('size',''))
+        if (not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',data['email']) or
+            not re.fullmatch(r'(?:55)?[1-9]\d(?:9\d{8}|[2-5]\d{7})',re.sub(r'[()+\s-]','',data['phone'])) or
+            len(data['note'])>500 or len(data['size'])>70 or len(data['name'])<2):
+            abort(400)
+        if data['day']:
+            try:
+                if date.fromisoformat(data['day'])<datetime.now(ZoneInfo('America/Sao_Paulo')).date():
+                    abort(400)
+            except ValueError:
+                abort(400)
+        raw=json.dumps(data,sort_keys=True)
+        fp=digest(app.secret_key+session['csrf']+raw+service)
+        old=one('SELECT ticket FROM site_contact WHERE fingerprint=?',fp)
+        if old:
+            return dict(protocolo=old[0])
+        throttle()
+        key=digest('site-ip:'+str(request.remote_addr))
+        db().execute("""INSERT INTO attempts(keyhash,tries,started) VALUES(?,1,?)
+            ON CONFLICT(keyhash) DO UPDATE SET tries=attempts.tries+1""",(key,now()))
+        if one('SELECT tries FROM attempts WHERE keyhash=?',key)[0]>60:
+            abort(429)
+        tid=db().execute("INSERT INTO ticket(kind,service) VALUES('site',?) RETURNING id",(service,)).fetchone()[0]
+        db().execute("INSERT INTO site_contact(ticket,fingerprint,payload) VALUES(?,?,?)",
+                     (tid,fp,contact_cipher().encrypt(raw.encode()).decode()))
+        db().execute("INSERT INTO history(event,target) VALUES('site-consent-v1',?)",(tid,))
+        db().execute('INSERT INTO outbox(ticket) VALUES(?)',(tid,))
+        alerts.add(db(),f'office:{tid}','office',ticket=tid)
+        db().commit()
+        return dict(protocolo=tid),201
+
+    def site_queue():
+        if g.user['role']!='admin' or session.get('practice'):
+            return []
+        from cryptography.fernet import InvalidToken
+        cipher=contact_cipher()
+        result=[]
+        for r in db().execute("""SELECT t.id,t.service,c.payload,t.created FROM ticket t JOIN site_contact c ON t.id=c.ticket
+                              WHERE t.kind='site' AND t.state='Recebido' ORDER BY t.id""").fetchall():
+            try:
+                info=json.loads(cipher.decrypt(r['payload'].encode()))
+            except InvalidToken:
+                info={'name':'Falha ao decifrar contato. Confira a chave do portal.'}
+            result.append(dict(id=r['id'],service=r['service'],created=r['created'],**info))
+        return result
 
     @app.after_request
     def protect(response):
@@ -515,7 +586,7 @@ def create_app(config=None):
         if role=='admin' and not session.get('practice'):
             delivery={r['status']:r['n'] for r in db().execute('SELECT status,count(*) n FROM alerts WHERE expires>? GROUP BY status',(now()-86400*7,)).fetchall()}
         cards=contract_cards(orgs,tickets,today.date()) if role in ('admin','manager') else []
-        return render_template('portal.html',inbox=inbox,delivery=delivery,contracts=cards,limit_labels=LIMITS,recipients=recipients,referral=referral,refer_service=REFER_SERVICE,pending=pending,booked=booked,program=program,programs=PROGRAMS,queued=queued,
+        return render_template('portal.html',site_queue=site_queue(),inbox=inbox,delivery=delivery,contracts=cards,limit_labels=LIMITS,recipients=recipients,referral=referral,refer_service=REFER_SERVICE,pending=pending,booked=booked,program=program,programs=PROGRAMS,queued=queued,
                                mail_ready=not session.get('practice') and email_ready(),local_now=today.strftime('%Y-%m-%d %H:%M'),team=team,contacts=contacts,notices=notices,mode='home' ,links=links,roles=ROLES,orgs=orgs,people=people,staff=staff,tickets=tickets,
                                events=events,activities=ACTIVITIES,consultations=PERSONAL,services=GROUP[:-len(CONSULTATIONS)]+('Solicitar consultas',REFER_SERVICE) if role=='manager' else PERSONAL,q=q)
 
@@ -572,6 +643,14 @@ def create_app(config=None):
     def change(action):
         u=g.user
         role=u['role']
+        if action=='retornado' and role=='admin' and not session.get('practice'):
+            tid=request.form.get('id',type=int)
+            if not one("SELECT id FROM ticket WHERE id=? AND kind='site' AND state='Recebido'",tid):
+                abort(404)
+            db().execute("UPDATE ticket SET state='Concluído' WHERE id=?",(tid,))
+            audit('site-retornado',None,tid)
+            db().commit()
+            return redirect(url_for('home',_anchor='agenda'))
         if action=='ler-avisos' and not session.get('practice'):
             db().execute('''UPDATE alerts SET seen=1 WHERE audience=? AND visible_at<=? AND seen=0''',(u['id'],now()))
             db().commit()
@@ -794,7 +873,7 @@ def create_app(config=None):
                     any(not 0<n<=2147483647 for n in ids+[tid])):
                 abort(400)
             previous='Agendado' if action=='reagendar' else 'Recebido'
-            ticket=one("SELECT * FROM ticket WHERE id=? AND state=?",tid,previous)
+            ticket=one("SELECT * FROM ticket WHERE id=? AND state=? AND kind<>'site'",tid,previous)
             if not ticket:
                 abort(409)
             if len(ids)>1 and ticket['service']!='Treinamento':

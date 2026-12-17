@@ -3795,5 +3795,9 @@ elif os.environ.get('RAFAH_PORTAL_STAGE') == '1':
     from portal.integration import mount
     mount(app)
 
+@app.errorhandler(404)
+def page_missing(error):
+    return """<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Página não encontrada | RAFAHMED</title><main style="font:18px system-ui;color:#163665;max-width:32em;margin:12vh auto;padding:24px"><img src="/static/images/logocompleta.svg" width="150" alt="RAFAHMED"><h1>Página não encontrada</h1><p>Confira o endereço ou escolha uma opção para continuar.</p><a href="/">Voltar ao início</a> · <a href="/portal/">Entrar no portal</a></main></html>""",404
+
 if __name__ == '__main__':
     app.run(debug=os.getenv("FLASK_DEBUG", "0") == "1")

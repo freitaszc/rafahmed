@@ -1,5 +1,5 @@
 <!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#105d63"><link rel="manifest" href="{{url_for('static',filename='portal.webmanifest')}}"><link rel="apple-touch-icon" href="/static/images/logo.png">
+<link rel="preload" as="image" href="/static/images/logocompleta.svg"><meta name="theme-color" content="#105d63"><link rel="manifest" href="{{url_for('static',filename='portal.webmanifest')}}"><link rel="apple-touch-icon" href="/static/images/logo.png">
 <title>RAFAHMED | Portal institucional</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f3f6fa;color:#133459;font:16px/1.5 system-ui}
@@ -347,7 +347,11 @@ main>[role=status]{margin:0;padding:14px;background:#dbf3ec;text-align:center;fo
 {% for a in people %}<article class="row"><div><b>{{a.name}}</b> · {{a.institution or 'RAFAHMED'}}<small>{{a.email}} · {{roles[a.role]}} · {{'Ativo' if a.active else 'Inativo'}}</small></div>
 {% if a.role!='admin' %}<form method="post" action="{{ request.script_root }}/situacao">{{token()}}<input name="id" type="hidden" value="{{a.id}}"><button>{{'Desligar' if a.active else 'Reativar'}}</button></form>{% endif %}</article>{% else %}<p>Nenhum cadastro encontrado.</p>{% endfor %}</section>
 {% endif %}
-<section id="agenda"><h2>{{'Minha agenda' if role=='staff' else 'Solicitações'}} ({{tickets|length}})</h2>
+<section id="agenda"><h2>{{'Minha agenda' if role=='staff' else 'Solicitações'}} ({{tickets|length + site_queue|length}})</h2>
+{% if site_queue %}<h3>Contatos pelo site</h3>
+{% for c in site_queue %}<details style="overflow-wrap:anywhere"><summary>RM{{c.id}} · {{c.profile}} · {{c.service}} · {{c.created}}</summary>
+<p>{{c.org}} {{c.size}} {{c.day}}</p><p>{{c.name}} · {{c.email}} · {{c.phone}}</p><p>{{c.note}}</p>
+{% if c.email %}<form method="post" action="{{request.script_root}}/retornado">{{token()}}<input type="hidden" name="id" value="{{c.id}}"><button>Marcar retorno realizado</button></form>{% endif %}</details>{% endfor %}{% endif %}
 {% set states=['Recebido','Agendado','Concluído','Cancelado'] %}
 {% set pick=request.args.get('estado') if request.args.get('estado') in states else '' %}
 <small>Horário de Brasília.{% if role=='staff' %} Somente atividades atribuídas a você.{% endif %}</small>
