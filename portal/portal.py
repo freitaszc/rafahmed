@@ -277,6 +277,8 @@ def create_app(config=None):
         g.user=one('SELECT id,name,role,org,version FROM account WHERE id=? AND active=1 AND version=?',
                    session.get('uid'),session.get('version'))
         if request.endpoint not in ('login','activate','static','recover') and not g.user:
+            if request.method=='GET' and request.path=='/email/atendimento/':
+                return redirect(url_for('login',destino='atendimento'))
             return redirect(url_for('login'))
 
         if g.user and (not session.get('sid') or one('SELECT 1 FROM attempts WHERE keyhash=?','logout:'+digest(session['sid']))):
@@ -404,6 +406,8 @@ def create_app(config=None):
                 session.clear()
                 session.permanent=True
                 session.update(uid=u['id'],version=u['version'],sid=secrets.token_hex(24))
+                if request.args.get('destino')=='atendimento' and u['role']=='admin':
+                    return redirect(request.script_root+'/email/atendimento/')
                 return redirect(url_for('home'))
             db().commit()
             flash('Confira o e-mail e a senha ou verifique se o acesso está ativo.')

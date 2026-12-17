@@ -191,7 +191,7 @@ def install(app):
             state=('desk.' if office else '')+secrets.token_urlsafe(32)
             session[state_key]=[state,int(time.time())]
             return redirect(AUTH+'auth?'+urlencode(dict(client_id=client,redirect_uri=CALLBACK,
-                response_type='code',scope=SCOPE,state=state,access_type='online')),303)
+                response_type='code',scope=SCOPE,state=state,access_type='online',**({'prompt':'consent'} if office else {}))),303)
         try:
             if request.path.endswith('/retorno'):
                 state,stamp=session.pop(state_key,['',0])
@@ -206,7 +206,9 @@ def install(app):
                 stage='consulta da conta'
                 accounts=call('GET',API,headers={'Authorization':'Zoho-oauthtoken '+token})['data']
                 match=[a for a in accounts if str(a.get('primaryEmailAddress','')).lower()==address]
-                if len(match)!=1: return page(error='Use a conta corporativa vinculada ao seu perfil.')
+                if len(match)!=1:
+                    session[error_key]=('O Zoho retornou outra conta. Use uma janela anônima e siga os passos abaixo.' if office else 'Use a conta corporativa vinculada ao seu perfil.')
+                    return home()
                 stage='vínculo da caixa'
                 session[mail_key]=cipher.encrypt(json.dumps([token,number(match[0]['accountId'])]).encode()).decode()
                 return home()
