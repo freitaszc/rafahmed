@@ -23,6 +23,11 @@ summary{display:flex;align-items:center;justify-content:space-between;gap:12px}s
 #contato .rm-cta{background:white;color:#103960;border-radius:9px;padding:12px 20px;font-weight:700;margin-top:6px}
 #contato .rm-base{border-top:1px solid #ffffff35;padding-top:23px;margin-top:36px;display:flex;align-items:center;justify-content:space-between;gap:20px;color:#bfd1e4;font:400 13px/1.8 M,Arial,sans-serif}
 #contato .rm-base a{white-space:nowrap;font-size:14px}
+#contato .rm-location{display:flex;align-items:center;flex-wrap:wrap;gap:12px 22px;margin:0 0 20px;font:400 15px/1.55 M,Arial,sans-serif;color:#e3effb}
+#contato .rm-location span{display:flex;align-items:center;gap:10px}
+#contato .rm-location a{display:inline-flex;align-items:center;padding:9px 17px;border:1px solid #91e1dd;border-radius:24px;color:#fff;font-size:14px}
+#contato .rm-location a:hover,#contato .rm-location a:focus-visible{background:#91e1dd;color:#102947}
+
 #contato :is(a,button):hover{text-decoration:underline;text-underline-offset:4px}
 #contato :focus-visible{outline:3px solid #91e1dd;outline-offset:4px}
 @media(max-width:1150px){#contato .rm-grid{grid-template-columns:1fr 1.2fr}}
@@ -86,8 +91,7 @@ header{position:sticky!important;top:0;z-index:100;background:white}section[id]{
 <div class="rm-col"><strong class="rm-label">RAFAHMED</strong><a href="#equipe">Quem somos</a><a id="profissionais" href="#solicitacoes" onclick="contactRM({profile:'Profissional',service:'Candidatura'});return false">Quero atuar como profissional</a>
 <a href="https://instagram.com/rafah.med"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r=".6"/></svg>Instagram</a></div>
 <div class="rm-col"><strong class="rm-label">Acessos</strong><a href="/portal/">Portal institucional</a><a href="/login">Acesso clínico</a><a href="/privacy-policy">Privacidade</a><a href="/terms">Termos de uso</a><button onclick="privacy()">Sobre o formulário</button></div>
-</div><div class="rm-base"><div>PS MED - Gestão e Gerenciamento em Saúde LTDA, CNPJ 49.942.520/0001-02.<br />
-              Rua Argemiro José Ribeiro, 12, Sala 306, Santa Helena, Coronel Fabriciano/MG, CEP 35170-005.</div><a href="#">Voltar ao topo</a></div></footer>
+</div><div class="rm-base"><div><address class="rm-location"><span><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg><b>Edifício THE ONE · Sala 801<br>Rua Palmeiras, 718 · Horto · Ipatinga/MG</b></span><a href="https://www.google.com/maps/dir/?api=1&amp;destination=Rua%20Palmeiras%2C%20718%2C%20Horto%2C%20Ipatinga%2C%20MG%2C%20Brasil" target="_blank" rel="noopener noreferrer" aria-label="Como chegar à RAFAHMED pelo Google Maps">Como chegar</a></address>PS MED - Gestão e Gerenciamento em Saúde LTDA, CNPJ 49.942.520/0001-02.</div><a href="#">Voltar ao topo</a></div></footer>
 <dialog id=modal><button id=close aria-label=Fechar onclick="this.parentElement.close()">×</button><div class=tag>RAFAHMED</div><div id=content></div></dialog>
 <script>
 const el=id=>document.getElementById(id)
